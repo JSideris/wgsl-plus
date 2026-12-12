@@ -217,12 +217,12 @@ describe('Macro Expander', () => {
 			const defines = new Map<string, Macro>();
 			defines.set('A', { value: '1' });
 
+			// `2A` is one token for word-boundary matching — do not expand A after a digit.
 			const line = 'A is defined and A + A = 2A';
-			const expected = '1 is defined and 1 + 1 = 21';
+			const expected = '1 is defined and 1 + 1 = 2A';
 
 			expect(expandMacros(line, defines)).toBe(expected);
 		});
-
 		test('macro expansion with whitespace in names', () => {
 			const defines = new Map<string, Macro>();
 			defines.set('MACRO_NAME', { value: 'expanded' });
@@ -881,8 +881,8 @@ describe('Preprocessor Expression Evaluator', () => {
 	// Edge cases
 	describe('Edge cases', () => {
 		test('empty expression handling', () => {
-			expect(evaluateExpression('', defines)).toBe(false);
-			expect(evaluateExpression(' ', defines)).toBe(false);
+			expect(() => evaluateExpression('', defines)).toThrow();
+			expect(() => evaluateExpression(' ', defines)).toThrow();
 		});
 
 		test('evaluating empty macros', () => {
@@ -906,15 +906,15 @@ describe('Preprocessor Expression Evaluator', () => {
 		});
 
 		test('handling of invalid expressions', () => {
-			// The evaluator should return false for invalid expressions rather than throwing
-			expect(evaluateExpression('VERSION ==', defines)).toBe(false);
-			expect(evaluateExpression('&&', defines)).toBe(false);
-			expect(evaluateExpression('(VERSION', defines)).toBe(false);
+			// PER-1828: malformed expressions must throw instead of silently returning false
+			expect(() => evaluateExpression('VERSION ==', defines)).toThrow();
+			expect(() => evaluateExpression('&&', defines)).toThrow();
+			expect(() => evaluateExpression('(VERSION', defines)).toThrow();
 
 			// Test more complex invalid expressions
-			expect(evaluateExpression('VERSION == && PLATFORM', defines)).toBe(false);
-			expect(evaluateExpression('(VERSION > 2', defines)).toBe(false);
-			expect(evaluateExpression('VERSION > < 2', defines)).toBe(false);
+			expect(() => evaluateExpression('VERSION == && PLATFORM', defines)).toThrow();
+			expect(() => evaluateExpression('(VERSION > 2', defines)).toThrow();
+			expect(() => evaluateExpression('VERSION > < 2', defines)).toThrow();
 		});
 	});
 
@@ -968,6 +968,19 @@ describe('Preprocessor Expression Evaluator', () => {
 			expect(evaluateExpression(versionExpr, defines)).toBe(false);
 		});
 
+		test('evaluates numeric macro comparisons with operator precedence', () => {
+			defines.set('COUNT', { value: '1 + 2' });
+			defines.set('EXPECTED', { value: '3' });
+			expect(evaluateExpression('COUNT == EXPECTED', defines)).toBe(true);
+			expect(evaluateExpression('COUNT * 2 == EXPECTED', defines)).toBe(false);
+		});
+
+		test('rejects malformed defined operators even in short-circuited expressions', () => {
+			for (const expr of ['defined()', '0 && defined()', '1 || defined(123)']) {
+				expect(() => evaluateExpression(expr, defines)).toThrow('Malformed preprocessor expression');
+			}
+		});
+
 		// New test cases for C preprocessor token comparison behavior
 		test('C preprocessor token comparison behavior', () => {
 			// Case 1: RENDERER == VULKAN where RENDERER='VULKAN' and VULKAN is undefined
@@ -1012,6 +1025,13 @@ describe('Conditional Processor', () => {
 
 	beforeEach(() => {
 		defines = new Map<string, Macro>();
+	});
+
+	test('ignores comment delimiters in quoted macro values while scanning directives', () => {
+		const lines = ['#if 0', '#define TEXT "/*"', '#endif', 'fn ok() {}'];
+		expect(processConditionals(lines, defines)).toEqual(['fn ok() {}']);
+		const quoted = ['#define TEXT "// /*"', '#if 0', '#endif', 'fn ok() {}'];
+		expect(processConditionals(quoted, new Map())).toEqual(['fn ok() {}']);
 	});
 
 	// Basic conditional directive processing

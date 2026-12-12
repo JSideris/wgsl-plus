@@ -95,30 +95,18 @@ export function expandMacros(line: string, defines: Map<string, Macro>): string 
 					continue;
 				}
 				
-				// Special case for single-letter macros
-				if (name.length === 1 && /^[A-Za-z]$/.test(name)) {
-					// For single letters, we need a more specific pattern to handle cases like "2A"
-					// Match when: at start of text, after space/punctuation, or after a digit
-					const regex = new RegExp(`(^|[^A-Za-z0-9_]|[0-9])(${name})(?![A-Za-z0-9_])`, "g");
-					const newResult = result.replace(regex, (match, prefix, target) => {
-						changed = true;
-						return prefix + macro.value;
-					});
-					if (newResult !== result) {
-						result = newResult;
-					}
-				} else {
-					// Standard case - only replace when it's a complete identifier
-					const regex = new RegExp(`\\b${name}\\b`, "g");
-					const newResult = result.replace(regex, () => {
-						changed = true;
-						return macro.value;
-					});
-					if (newResult !== result) {
-						result = newResult;
-						// Restart processing with newly expanded macros
-						break;
-					}
+				// Only replace complete identifiers (word boundaries). This also
+				// covers single-letter macros so suffixes inside numeric literals
+				// like 0u / 0xFF / 1e5 / 2A are never partially rewritten.
+				const regex = new RegExp(`\\b${name}\\b`, "g");
+				const newResult = result.replace(regex, () => {
+					changed = true;
+					return macro.value;
+				});
+				if (newResult !== result) {
+					result = newResult;
+					// Restart processing with newly expanded macros
+					break;
 				}
 			} else {
 				// Function-like macro
