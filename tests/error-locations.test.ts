@@ -118,6 +118,15 @@ describe('PER-1827 error locations', () => {
 	});
 
 	describe('preprocessor errors with locations', () => {
+		test('macro expansion in a definition reports the included file and line', () => {
+			const helper = write('helper.wgsl', '#define ADD(a, b) a + b\n#define BAD ADD(1)\n');
+			const root = write('root.wgsl', '#include "helper.wgsl"\n');
+			expectWgslPlusError(() => compile({ input: root }), {
+				message: /Macro ADD expects 2 arguments, got 1/,
+				file: helper,
+				line: 2,
+			});
+		});
 		test('standalone advanced.preprocess reports 1-based line without a file', () => {
 			const source = [
 				'fn ok() {}',
@@ -210,6 +219,18 @@ describe('PER-1827 error locations', () => {
 	});
 
 	describe('tokenizer errors with locations', () => {
+		test.each(['minify', 'prettify', 'obfuscate'] as const)(
+			'%s omits an unreliable column after macro expansion', option => {
+				const helper = write('helper.wgsl', '#define WIDTH 800\nlet x = WIDTH; $\n');
+				const root = write('root.wgsl', '#include "helper.wgsl"\n');
+				const err = expectWgslPlusError(() => compile({ input: root, [option]: true }), {
+					message: /Unexpected character: \$/,
+					file: helper,
+					line: 2,
+				});
+				expect(err.column).toBeUndefined();
+			},
+		);
 		test('standalone tokenize reports line and column without a file', () => {
 			const source = 'let x = 5;\nlet y = $;';
 			const err = expectWgslPlusError(

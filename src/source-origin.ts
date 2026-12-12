@@ -5,6 +5,7 @@
 export type SourceOrigin = {
 	file?: string;
 	line: number;
+	columnsUnmapped?: boolean;
 };
 
 /**
@@ -54,6 +55,6 @@ export function resolveOrigin(
 	return {
 		file: origin?.file,
 		line: origin?.line ?? lineInBuffer,
-		...(column !== undefined ? { column } : {}),
+		...(column !== undefined && !origin?.columnsUnmapped ? { column } : {}),
 	};
 }

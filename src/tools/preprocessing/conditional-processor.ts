@@ -33,10 +33,19 @@ export function processConditionals(
 		throw new WgslPlusError(message, originAt(index));
 	};
 
-	const pushResult = (line: string, index: number): void => {
+	const pushResult = (line: string, index: number, columnsUnmapped = false): void => {
 		resultLines.push(line);
 		if (outOrigins) {
-			outOrigins.push(originAt(index));
+			outOrigins.push(columnsUnmapped ? { ...originAt(index), columnsUnmapped: true } : originAt(index));
+		}
+	};
+
+	const expandAt = (line: string, macros: Map<string, Macro>, index: number): string => {
+		try {
+			return expandMacros(line, macros);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			return throwAt(index, message);
 		}
 	};
 
@@ -101,7 +110,7 @@ export function processConditionals(
 							let value = directiveLine.substring(valueStartIndex).trim();
 
 							// For simple macros, expand any referenced macros in the value
-							const expandedValue = value ? expandMacros(value, new Map(defines)) : "";
+							const expandedValue = value ? expandAt(value, new Map(defines), i) : "";
 
 							defines.set(name, { value: expandedValue });
 						}
@@ -245,13 +254,8 @@ export function processConditionals(
 		// Include the line if we're in an including state
 		if (isCurrentlyIncluding()) {
 			// Expand macros in the line
-			try {
-				const expandedLine = expandMacros(line, defines);
-				pushResult(expandedLine, i);
-			} catch (error) {
-				const message = error instanceof Error ? error.message : String(error);
-				throwAt(i, message);
-			}
+			const expandedLine = expandAt(line, defines, i);
+			pushResult(expandedLine, i, expandedLine !== line);
 		}
 	}
 
