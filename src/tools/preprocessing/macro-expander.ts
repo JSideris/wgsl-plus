@@ -22,13 +22,17 @@ type PlaceholderMatch = {
 /**
  * Shield string literals and comments so macro substitution cannot touch them.
  * WGSL block comments nest; `//` consumes through end of line.
+ *
+ * Pass an existing `regions` array to append newly protected spans (same marker /
+ * continuing indices) — used to shield strings/comments introduced by a macro
+ * expansion without renumbering earlier placeholders.
  */
 function protectNonCodeRegions(
 	line: string,
 	initialBlockDepth = 0,
 	marker = '###',
+	regions: string[] = [],
 ): ProtectedScan {
-	const regions: string[] = [];
 	let text = '';
 	let index = 0;
 	let blockDepth = initialBlockDepth;
@@ -110,6 +114,18 @@ function protectNonCodeRegions(
 	}
 
 	return { text, regions, blockDepth };
+}
+
+/**
+ * Protect strings/comments inside a freshly expanded replacement, appending any
+ * new protected regions to `regions` with the shared marker.
+ */
+function protectExpansionText(
+	expansion: string,
+	regions: string[],
+	marker: string,
+): string {
+	return protectNonCodeRegions(expansion, 0, marker, regions).text;
 }
 
 /** Match `marker + digits + marker` starting at `index`, or null. */
@@ -364,9 +380,12 @@ export function expandMacros(
 
 				while ((match = regex.exec(result)) !== null) {
 					const prefix = result.substring(lastIndex, match.index);
+					// Shield strings/comments introduced by this replacement so later
+					// macros cannot rewrite names inside them.
+					const expansion = protectExpansionText(macro.value, regions, marker);
 					newResult = joinAvoidingCommentTokens(
 						joinAvoidingCommentTokens(newResult, prefix, regions, marker),
-						macro.value,
+						expansion,
 						regions,
 						marker,
 					);
@@ -450,6 +469,10 @@ export function expandMacros(
 						const paramRegex = new RegExp(`\\b${macro.params[j]}\\b`, "g");
 						expansion = expansion.replace(paramRegex, args[j]);
 					}
+					// Shield strings/comments introduced by this replacement so later
+					// macros cannot rewrite names inside them (args outside strings
+					// remain expandable on subsequent passes).
+					expansion = protectExpansionText(expansion, regions, marker);
 
 					// Preserve intervening block-comment markers before the expansion,
 					// but never let `/`+`/*` (or similar) fuse into a comment token.

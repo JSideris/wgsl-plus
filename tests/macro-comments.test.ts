@@ -97,6 +97,29 @@ describe('PER-1829 macros are not expanded inside comments', () => {
 			);
 		});
 
+		test('strings introduced by macro expansion stay protected from later macros', () => {
+			defines.set('MSG', { value: '"FOO"' });
+			defines.set('FOO', { value: '42' });
+
+			expect(expandMacros('MSG', defines)).toBe('"FOO"');
+			expect(expandMacros('let s = MSG;', defines)).toBe('let s = "FOO";');
+		});
+
+		test('function-like expansions can introduce protected strings while args still expand', () => {
+			defines.set('WRAP', { value: '"FOO" + x', params: ['x'] });
+			defines.set('FOO', { value: '42' });
+
+			expect(expandMacros('WRAP(FOO)', defines)).toBe('"FOO" + 42');
+		});
+
+		test('comments introduced by macro expansion stay protected from later macros', () => {
+			defines.set('NOTE', { value: '1 /* FOO */' });
+			defines.set('FOO', { value: '42' });
+
+			expect(expandMacros('NOTE', defines)).toBe('1 /* FOO */');
+			expect(expandMacros('let x = NOTE;', defines)).toBe('let x = 1 /* FOO */;');
+		});
+
 		test('trailing / in expansion does not fuse with a following protected comment', () => {
 			defines.set('F', { value: 'x/', params: ['x'] });
 
