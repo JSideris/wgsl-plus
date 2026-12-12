@@ -1,7 +1,9 @@
 import Token from "./token";
 import { wgslBuiltins, wgslKeywords } from "./wgsl-tokens";
+import { WgslPlusError } from "../error";
+import { SourceOrigin, offsetToLineColumn, resolveOrigin } from "../source-origin";
 
-export default function tokenizeWgsl(code: string): Token[] {
+export default function tokenizeWgsl(code: string, origins?: SourceOrigin[]): Token[] {
 	const tokens: Token[] = [];
 	let index = 0;
 
@@ -51,8 +53,9 @@ export default function tokenizeWgsl(code: string): Token[] {
 		} else {
 			// Handle unexpected characters
 			tokens.push({ type: "unknown", value: slice[0] });
-			index += 1;
-			throw new Error(`Unexpected character: ${slice[0]}`);
+			const { line, column } = offsetToLineColumn(code, index);
+			const location = resolveOrigin(origins, line, column);
+			throw new WgslPlusError(`Unexpected character: ${slice[0]}`, location);
 		}
 
 		if (match) {

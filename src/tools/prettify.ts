@@ -1,5 +1,6 @@
 import Token from "../tokenization/token";
 import tokenizeWgsl from "../tokenization/tokenize-wgsl";
+import { SourceOrigin } from "../source-origin";
 
 // Helper function to check if a token is punctuation
 function isPunctuation(token: Token): boolean {
@@ -36,14 +37,14 @@ function isTypeAngleBracket(tokens: Token[], index: number): boolean {
     return false;
 }
 
-export default function prettify(code: string): string {
+export default function prettify(code: string, origins?: SourceOrigin[]): string {
     const formattedLines: string[] = [];
     let currentLevel = 0; // Indentation level
     let inStructDefinition = false; // Track if inside a struct definition
     let inForLoop = false; // Track if inside a for loop initialization
 
     // Tokenize the code
-    const tokens = tokenizeWgsl(code);
+    const tokens = tokenizeWgsl(code, origins);
     
     // Process tokens and format the code
     let line = '';

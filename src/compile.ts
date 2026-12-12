@@ -3,9 +3,10 @@ import * as path from 'path';
 import prettify from './tools/prettify';
 import minify from './tools/minify';
 import obfuscate from './tools/obfuscation/obfuscate';
-import link, { collectLinkedSources } from './tools/link';
+import { collectLinkedSources, linkWithOrigins } from './tools/link';
 import generateOutput from './tools/generate-output';
-import preprocessWgsl from './tools/preprocessing/preprocess-wgsl';
+import { preprocessWgslWithOrigins } from './tools/preprocessing/preprocess-wgsl';
+import { SourceOrigin } from './source-origin';
 
 export type ExportType = 'esm' | 'commonjs';
 export type OutputFormat = 'wgsl' | 'js' | 'ts';
@@ -35,15 +36,31 @@ export interface CompileResult {
 }
 
 /**
- * Removes #binding / #entrypoint directives from WGSL code.
+ * Removes #binding / #entrypoint directives from WGSL code, preserving origins.
  */
-function removeBindingDirectives(code: string): string {
+function removeBindingDirectives(
+	code: string,
+	origins: SourceOrigin[],
+): { code: string; origins: SourceOrigin[] } {
 	const lines = code.split('\n');
-	const filteredLines = lines.filter(line =>
-		!/^\s*#binding\s+"[^"]+"\s*(\/\/.*)?$/.test(line)
-		&& !/^\s*#entrypoint\s+"[^"]+"\s*(\/\/.*)?$/.test(line)
-	);
-	return filteredLines.join('\n');
+	const filteredLines: string[] = [];
+	const filteredOrigins: SourceOrigin[] = [];
+
+	for (let i = 0; i < lines.length; i++) {
+		const line = lines[i];
+		if (
+			!/^\s*#binding\s+"[^"]+"\s*(\/\/.*)?$/.test(line)
+			&& !/^\s*#entrypoint\s+"[^"]+"\s*(\/\/.*)?$/.test(line)
+		) {
+			filteredLines.push(line);
+			filteredOrigins.push(origins[i] ?? { line: i + 1 });
+		}
+	}
+
+	return {
+		code: filteredLines.join('\n'),
+		origins: filteredOrigins,
+	};
 }
 
 function normalizeInputs(input: string | string[]): string[] {
@@ -154,16 +171,20 @@ export function compile(options: CompileOptions): CompileResult {
 		throw new Error('Export type should not be specified for non-js outputs');
 	}
 
-	let outputContent = link(importFiles);
-	outputContent = preprocessWgsl(outputContent);
+	const linked = linkWithOrigins(importFiles);
+	const preprocessed = preprocessWgslWithOrigins(linked.code, linked.origins);
+	let outputContent = preprocessed.code;
+	let origins = preprocessed.origins;
 
 	if (!options.obfuscate) {
-		outputContent = removeBindingDirectives(outputContent);
+		const stripped = removeBindingDirectives(outputContent, origins);
+		outputContent = stripped.code;
+		origins = stripped.origins;
 	}
 
-	if (options.prettify) outputContent = prettify(outputContent);
-	else if (options.minify) outputContent = minify(outputContent);
-	else if (options.obfuscate) outputContent = obfuscate(outputContent);
+	if (options.prettify) outputContent = prettify(outputContent, origins);
+	else if (options.minify) outputContent = minify(outputContent, origins);
+	else if (options.obfuscate) outputContent = obfuscate(outputContent, origins);
 
 	const syntheticOutputPath = outputPath ?? `output${extensionForFormat(format)}`;
 	const code = generateOutput(syntheticOutputPath, outputContent, exportType);

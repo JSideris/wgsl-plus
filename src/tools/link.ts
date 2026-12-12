@@ -1,7 +1,14 @@
 import path from "path";
 import * as fs from 'fs';
+import { WgslPlusError } from '../error';
+import { SourceOrigin } from '../source-origin';
 
 const INCLUDE_PATTERN = /^#include\s+"(.+)"\s*$/;
+
+export type LinkResult = {
+	code: string;
+	origins: SourceOrigin[];
+};
 
 /**
  * Scan a single line for nested block-comment depth changes and a genuine
@@ -75,15 +82,20 @@ function walkLinkedFile(
 	processing: Set<string>,
 	visited: Set<string>,
 	includedLines: string[],
+	origins: SourceOrigin[],
 ): void {
 	const absolutePath = path.resolve(filePath);
 
 	if (processing.has(absolutePath)) {
-		throw new Error(`Circular dependency detected: ${absolutePath}`);
+		throw new WgslPlusError(`Circular dependency detected: ${absolutePath}`, {
+			file: absolutePath,
+		});
 	}
 
 	if (!fs.existsSync(absolutePath)) {
-		throw new Error(`File not found: ${absolutePath}`);
+		throw new WgslPlusError(`File not found: ${absolutePath}`, {
+			file: absolutePath,
+		});
 	}
 
 	processing.add(absolutePath);
@@ -93,18 +105,34 @@ function walkLinkedFile(
 	const lines = content.split('\n');
 	let blockDepth = 0;
 
-	for (const line of lines) {
+	for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
+		const line = lines[lineIndex];
+		const lineNumber = lineIndex + 1;
 		const { depth, includePath } = scanLine(line, blockDepth);
 		blockDepth = depth;
 
 		if (includePath) {
 			const relativePath = path.resolve(path.dirname(absolutePath), includePath);
-			if (!fs.existsSync(relativePath)) {
-				throw new Error(`Linked file not found: ${includePath} in ${absolutePath}`);
+			const includeLocation = { file: absolutePath, line: lineNumber };
+
+			if (processing.has(relativePath)) {
+				throw new WgslPlusError(
+					`Circular dependency detected: ${relativePath}`,
+					includeLocation,
+				);
 			}
-			walkLinkedFile(relativePath, processing, visited, includedLines);
+
+			if (!fs.existsSync(relativePath)) {
+				throw new WgslPlusError(
+					`Linked file not found: ${includePath} in ${absolutePath}`,
+					includeLocation,
+				);
+			}
+
+			walkLinkedFile(relativePath, processing, visited, includedLines, origins);
 		} else {
 			includedLines.push(line);
+			origins.push({ file: absolutePath, line: lineNumber });
 		}
 	}
 
@@ -119,19 +147,31 @@ export function collectLinkedSources(importFiles: string[]): Set<string> {
 	const processing = new Set<string>();
 	const visited = new Set<string>();
 	const includedLines: string[] = [];
+	const origins: SourceOrigin[] = [];
 	for (const importFile of importFiles) {
-		walkLinkedFile(importFile, processing, visited, includedLines);
+		walkLinkedFile(importFile, processing, visited, includedLines, origins);
 	}
 	return visited;
 }
 
-// Process WGSL files, resolving `#include` directives recursively
-export default function link(importFiles: string[]): string {
+/**
+ * Link WGSL files and return both flattened source and per-line origins.
+ */
+export function linkWithOrigins(importFiles: string[]): LinkResult {
 	const processing = new Set<string>();
 	const visited = new Set<string>();
 	const includedLines: string[] = [];
+	const origins: SourceOrigin[] = [];
 	for (const importFile of importFiles) {
-		walkLinkedFile(importFile, processing, visited, includedLines);
+		walkLinkedFile(importFile, processing, visited, includedLines, origins);
 	}
-	return includedLines.join('\n');
+	return {
+		code: includedLines.join('\n'),
+		origins,
+	};
+}
+
+// Process WGSL files, resolving `#include` directives recursively
+export default function link(importFiles: string[]): string {
+	return linkWithOrigins(importFiles).code;
 }
