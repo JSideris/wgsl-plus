@@ -1,10 +1,11 @@
 import Token from "../tokenization/token";
 import tokenizeWgsl from "../tokenization/tokenize-wgsl";
+import { SourceOrigin } from "../source-origin";
 
 // Main minification function
-export default function minify(code: string): string {
+export default function minify(code: string, origins?: SourceOrigin[]): string {
     // Use the comprehensive tokenizer from the obfuscator
-    const tokens = tokenizeWgsl(code).filter(token => token.type !== 'comment');
+    const tokens = tokenizeWgsl(code, origins).filter(token => token.type !== 'comment');
     let output = '';
     
     // First pass: identify struct definitions to remove trailing semicolons

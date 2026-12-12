@@ -5,6 +5,7 @@ import tokenizeWgsl from "../../tokenization/tokenize-wgsl";
 import replaceIdentifiers from "./replace-identifiers";
 import reconstructObfuscatedCode from "./reconstruct-obfuscated-code";
 import { resetNameIndex } from "./next-name";
+import { SourceOrigin } from "../../source-origin";
 
 /**
  * Obfuscates WGSL code by renaming explicitly declared functions, variables, structs, and function parameters,
@@ -12,12 +13,12 @@ import { resetNameIndex } from "./next-name";
  * @param code The WGSL source code to obfuscate.
  * @returns The obfuscated and minified code with binding comments.
  */
-export default function obfuscate(code: string): string {
+export default function obfuscate(code: string, origins?: SourceOrigin[]): string {
 
 	resetNameIndex();
 
 	// Get all the tokens.
-	const tokens = tokenizeWgsl(code).filter(token => token.type !== "comment");
+	const tokens = tokenizeWgsl(code, origins).filter(token => token.type !== "comment");
 
 	// Preliminary pass: Collect struct member names
 	let structMemberMap = collectStructNames(tokens);
