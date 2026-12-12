@@ -438,6 +438,72 @@ describe('PER-1828 directive and expression errors', () => {
 		});
 	});
 
+	describe('defined() inside expression comments', () => {
+		test('#if 1 /* defined */ evaluates true without throwing', () => {
+			const source = [
+				'#if 1 /* defined */',
+				'const ok: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expect(advanced.preprocess(source)).toContain('const ok: u32 = 1;');
+			expect(evaluateExpression('1 /* defined */', new Map())).toBe(true);
+		});
+
+		test('#if 1 /* defined() */ evaluates true without throwing', () => {
+			const source = [
+				'#if 1 /* defined() */',
+				'const ok: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expect(advanced.preprocess(source)).toContain('const ok: u32 = 1;');
+			expect(evaluateExpression('1 /* defined() */', new Map())).toBe(true);
+		});
+
+		test('#if 1 /* outer /* defined */ */ evaluates true without throwing', () => {
+			const source = [
+				'#if 1 /* outer /* defined */ */',
+				'const ok: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expect(advanced.preprocess(source)).toContain('const ok: u32 = 1;');
+			expect(evaluateExpression('1 /* outer /* defined */ */', new Map())).toBe(true);
+		});
+
+		test('#if 1 // defined() evaluates true without throwing', () => {
+			const source = [
+				'#if 1 // defined()',
+				'const ok: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expect(advanced.preprocess(source)).toContain('const ok: u32 = 1;');
+			expect(evaluateExpression('1 // defined()', new Map())).toBe(true);
+		});
+
+		test('#if 0 && defined() still throws with accurate file and line', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('fn before() {}\n#if 0 && defined()\nfn x() {}\n#endif\n'),
+				{
+					message: /defined|Malformed/i,
+					line: 2,
+				},
+			);
+		});
+
+		test('#if 1 /* unterminated throws with accurate file and line', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('fn before() {}\n#if 1 /* unterminated\nfn x() {}\n#endif\n'),
+				{
+					message: /comment|unterminated|Malformed/i,
+					line: 2,
+				},
+			);
+		});
+	});
+
 	describe('CLI exits non-zero without writing output', () => {
 		test('malformed #if causes non-zero exit and no output file', () => {
 			const input = write('cli-bad.wgsl', '#if 1 +\nfn main() {}\n#endif\n');

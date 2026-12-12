@@ -12,11 +12,71 @@ function effectiveToken(name: string, defines: Map<string, Macro>): string {
 }
 
 /**
+ * Strip line and nested block comments from a preprocessor expression.
+ * Block comments are replaced with a single space so adjacent tokens do not glue.
+ * Throws when a block comment is left unterminated.
+ */
+function stripExpressionComments(expr: string): string {
+	let result = '';
+	let index = 0;
+	let blockDepth = 0;
+
+	while (index < expr.length) {
+		if (blockDepth > 0) {
+			if (expr.startsWith('/*', index)) {
+				blockDepth += 1;
+				index += 2;
+				continue;
+			}
+			if (expr.startsWith('*/', index)) {
+				blockDepth -= 1;
+				index += 2;
+				if (blockDepth === 0) {
+					result += ' ';
+				}
+				continue;
+			}
+			index += 1;
+			continue;
+		}
+
+		if (expr.startsWith('//', index)) {
+			break;
+		}
+
+		if (expr.startsWith('/*', index)) {
+			blockDepth = 1;
+			index += 2;
+			continue;
+		}
+
+		result += expr[index];
+		index += 1;
+	}
+
+	if (blockDepth > 0) {
+		throw new Error(
+			`Malformed preprocessor expression: "${expr.trim()}" (unterminated block comment)`,
+		);
+	}
+
+	return result;
+}
+
+/**
  * Evaluates a preprocessor conditional expression (whether conditions are true or false).
  * Throws on empty or malformed expressions instead of silently returning false.
  */
 export function evaluateExpression(expr: string, defines: Map<string, Macro>): boolean {
 	const originalExpr = expr;
+
+	if (!expr.trim()) {
+		throw new Error(`Malformed preprocessor expression: empty condition`);
+	}
+
+	// Remove comments before defined() validation / evaluation so words inside
+	// /* defined */ or // defined() are not treated as operators.
+	expr = stripExpressionComments(expr);
 
 	if (!expr.trim()) {
 		throw new Error(`Malformed preprocessor expression: empty condition`);
