@@ -463,7 +463,19 @@ function collectReferencedSources(
 		return;
 	}
 
-	const content = fs.readFileSync(absolutePath, 'utf-8');
+	// Directories / unreadable targets stay in `referenced` for overwrite
+	// protection, but discovery must not throw (inactive includes skip them).
+	let content: string;
+	try {
+		const stats = fs.statSync(absolutePath);
+		if (!stats.isFile()) {
+			return;
+		}
+		content = fs.readFileSync(absolutePath, 'utf-8');
+	} catch {
+		return;
+	}
+
 	const lines = splitLines(content);
 	let blockDepth = 0;
 

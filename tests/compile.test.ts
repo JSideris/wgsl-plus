@@ -141,6 +141,39 @@ describe('compile', () => {
 		expect(fs.existsSync(missing)).toBe(false);
 	});
 
+	test('compiles when an inactive include points at a directory and output is set', () => {
+		const dirTarget = path.join(tempDir, 'not-a-shader');
+		const root = path.join(tempDir, 'main.wgsl');
+		const output = path.join(tempDir, 'out.wgsl');
+
+		fs.mkdirSync(dirTarget);
+		fs.writeFileSync(
+			root,
+			'#if 0\n#include "not-a-shader"\n#endif\nfn main() {}\n',
+		);
+
+		const result = compile({ input: root, output });
+
+		expect(result.code).toContain('fn main()');
+		expect(fs.readFileSync(output, 'utf8')).toContain('fn main()');
+	});
+
+	test('still rejects overwriting a directory path referenced by an inactive include', () => {
+		const dirTarget = path.join(tempDir, 'common.wgsl');
+		const root = path.join(tempDir, 'main.wgsl');
+
+		fs.mkdirSync(dirTarget);
+		fs.writeFileSync(
+			root,
+			'#if 0\n#include "common.wgsl"\n#endif\nfn main() {}\n',
+		);
+
+		expect(() => compile({
+			input: root,
+			output: dirTarget,
+		})).toThrow(/cannot be one of the (import|included)/i);
+	});
+
 	test('rejects output that is a symlink to an included source file', () => {
 		const shared = path.join(tempDir, 'shared.wgsl');
 		const root = path.join(tempDir, 'root.wgsl');
