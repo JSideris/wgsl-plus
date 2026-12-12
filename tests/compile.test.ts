@@ -59,6 +59,23 @@ describe('compile', () => {
 		expect(result.code).toContain('fn second()');
 	});
 
+	test('rejects an empty input array without changing the output', () => {
+		const outputPath = path.join(tempDir, 'out.wgsl');
+		fs.writeFileSync(outputPath, 'existing');
+		expect(() => compile({ input: [], output: outputPath })).toThrow(/At least one input/);
+		expect(fs.readFileSync(outputPath, 'utf8')).toBe('existing');
+	});
+
+	test('preserves backslashes and template literal characters in JS and TS output', () => {
+		const source = '// C:\\users\\shaders \\n ` ${value}';
+		fs.writeFileSync(inputFile, source);
+		for (const format of ['js', 'ts'] as const) {
+			const code = compile({ input: inputFile, format, ...(format === 'js' ? { exportType: 'commonjs' as const } : {}) }).code;
+			const expression = code.replace(/^(module\.exports = |export default )/, '').replace(/;$/, '');
+			expect(Function(`return ${expression}`)()).toBe(source);
+		}
+	});
+
 	test('writes a .wgsl file when output is provided', () => {
 		const outputPath = path.join(tempDir, 'out.wgsl');
 		const result = compile({ input: inputFile, output: outputPath });

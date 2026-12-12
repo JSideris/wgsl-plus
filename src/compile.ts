@@ -67,6 +67,9 @@ function formatFromExtension(ext: string): OutputFormat {
  */
 export function compile(options: CompileOptions): CompileResult {
 	const importFiles = normalizeInputs(options.input);
+	if (importFiles.length === 0) {
+		throw new Error('At least one input file is required');
+	}
 
 	for (const file of importFiles) {
 		if (!fs.existsSync(file)) {

@@ -20,7 +20,7 @@ function getIncludedLines(filePath: string, processing: Set<string>, includedLin
 	const lines = content.split('\n');
 
 	for (const line of lines) {
-		const match = line.match(/^#include\s+"(.+)"\s*$/);
+		const match = line.match(/^\s*#include\s+"(.+)"\s*$/);
 		if (match) {
 			const includePath = match[1];
 			const relativePath = path.resolve(path.dirname(absolutePath), includePath);

@@ -61,7 +61,7 @@ describe('advanced API', () => {
 			const root = path.join(tempDir, 'root.wgsl');
 
 			fs.writeFileSync(leaf, 'fn leaf() {}\n');
-			fs.writeFileSync(mid, '#include "leaf.wgsl"\nfn mid() {}\n');
+			fs.writeFileSync(mid, '  \t#include "leaf.wgsl"\nfn mid() {}\n');
 			fs.writeFileSync(root, '#include "mid.wgsl"\nfn root() {}\n');
 
 			const result = advanced.link([root]);

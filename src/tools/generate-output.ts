@@ -6,13 +6,13 @@ function generateOutput(outputPath: string, content: string, exportType?: string
 	if (ext === '.wgsl') {
 		return content;
 	} else if (ext === '.ts') {
-		const escapedContent = content.replace(/`/g, '\\`').replace(/\${/g, '\\${');
+		const escapedContent = content.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\${/g, '\\${');
 		return `export default \`${escapedContent}\`;`;
 	} else if (ext === '.js') {
 		if (!exportType) {
 			exportType = 'esm';
 		}
-		const escapedContent = content.replace(/`/g, '\\`').replace(/\${/g, '\\${');
+		const escapedContent = content.replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\${/g, '\\${');
 		if (exportType === 'esm') {
 			return `export default \`${escapedContent}\`;`;
 		} else if (exportType === 'commonjs') {
