@@ -141,9 +141,14 @@ export function processConditionals(
 		}
 	};
 
-	const expandAt = (line: string, macros: Map<string, Macro>, index: number): string => {
+	const expandAt = (
+		line: string,
+		macros: Map<string, Macro>,
+		index: number,
+		initialBlockDepth = 0,
+	): string => {
 		try {
-			return expandMacros(line, macros);
+			return expandMacros(line, macros, { initialBlockDepth });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : String(error);
 			return throwAt(index, message);
@@ -197,6 +202,7 @@ export function processConditionals(
 	// Process each line
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
+		const startBlockDepth = blockDepth;
 		const { depth, directive } = scanDirectiveLine(line, blockDepth);
 		blockDepth = depth;
 
@@ -402,8 +408,9 @@ export function processConditionals(
 
 		// Include the line if we're in an including state
 		if (isCurrentlyIncluding()) {
-			// Expand macros in the line
-			const expandedLine = expandAt(line, defines, i);
+			// Expand macros in code only; comments/strings stay verbatim, including
+			// multi-line block comments continued via startBlockDepth.
+			const expandedLine = expandAt(line, defines, i, startBlockDepth);
 			pushResult(expandedLine, i, expandedLine !== line);
 		}
 	}
