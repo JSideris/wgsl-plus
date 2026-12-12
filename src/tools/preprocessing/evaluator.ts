@@ -168,6 +168,14 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 	// are not valid JavaScript comments and must be removed with WGSL nesting rules).
 	expr = stripPreprocessorComments(expr);
 
+	// Macro expansions can introduce string literals (e.g. #define X "hello"; #if X).
+	// Reject them after expansion so they never evaluate as truthy JS strings.
+	if (/["']/.test(expr)) {
+		throw new Error(
+			`Malformed preprocessor expression: "${originalExpr.trim()}" (string literals are not allowed)`,
+		);
+	}
+
 	// Process the expression to convert C-style operators to JavaScript
 	expr = expr.replace(/(\s*)(!=|==|&&|\|\||!)(\s*)/g, (match, before, op, after) => {
 		switch (op) {

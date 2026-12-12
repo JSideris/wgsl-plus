@@ -452,6 +452,27 @@ describe('PER-1828 directive and expression errors', () => {
 			}
 		});
 
+		test('string literal introduced via macro expansion throws', () => {
+			const source = [
+				'#define X "hello"',
+				'#if X',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expectWgslPlusError(
+				() => advanced.preprocess(source),
+				{
+					message: /string|Malformed/i,
+					line: 2,
+				},
+			);
+
+			const defines = new Map<string, Macro>();
+			defines.set('X', { value: '"hello"' });
+			expect(() => evaluateExpression('X', defines)).toThrow(/string|Malformed/i);
+		});
+
 		test('string literal #if inside include reports file and line', () => {
 			const helper = write('helper.wgsl', [
 				'fn helper_ok() {}',
