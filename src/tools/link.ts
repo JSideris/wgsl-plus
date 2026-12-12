@@ -11,6 +11,19 @@ export type LinkResult = {
 };
 
 /**
+ * Normalize an `#include` path so `./x`, `sub/../x`, and `\` vs `/` spellings
+ * collapse to the same absolute key under `path.resolve`.
+ */
+function resolveIncludePath(fromFile: string, includePath: string): string {
+	const normalizedInclude = includePath.replace(/\\/g, '/');
+	return path.resolve(path.dirname(fromFile), normalizedInclude);
+}
+
+function formatCycleChain(stack: string[], nextPath: string): string {
+	return [...stack, nextPath].map((entry) => path.basename(entry)).join(' -> ');
+}
+
+/**
  * Scan a single line for nested block-comment depth changes and a genuine
  * `#include` directive (outside comments). WGSL block comments nest.
  */
@@ -80,16 +93,26 @@ function scanLine(
 function walkLinkedFile(
 	filePath: string,
 	processing: Set<string>,
-	visited: Set<string>,
+	processingStack: string[],
+	included: Set<string>,
 	includedLines: string[],
 	origins: SourceOrigin[],
 ): void {
 	const absolutePath = path.resolve(filePath);
 
+	// Active include stack: re-entering a file still being linked is a cycle.
 	if (processing.has(absolutePath)) {
-		throw new WgslPlusError(`Circular dependency detected: ${absolutePath}`, {
-			file: absolutePath,
-		});
+		throw new WgslPlusError(
+			`Circular dependency detected: ${formatCycleChain(processingStack, absolutePath)}`,
+			{
+				file: absolutePath,
+			},
+		);
+	}
+
+	// Include-once: a completed file is not emitted again (diamond / repeats).
+	if (included.has(absolutePath)) {
+		return;
 	}
 
 	if (!fs.existsSync(absolutePath)) {
@@ -99,7 +122,8 @@ function walkLinkedFile(
 	}
 
 	processing.add(absolutePath);
-	visited.add(absolutePath);
+	processingStack.push(absolutePath);
+	included.add(absolutePath);
 
 	const content = fs.readFileSync(absolutePath, 'utf-8');
 	const lines = splitLines(content);
@@ -112,14 +136,20 @@ function walkLinkedFile(
 		blockDepth = depth;
 
 		if (includePath) {
-			const relativePath = path.resolve(path.dirname(absolutePath), includePath);
+			const relativePath = resolveIncludePath(absolutePath, includePath);
 			const includeLocation = { file: absolutePath, line: lineNumber };
 
 			if (processing.has(relativePath)) {
 				throw new WgslPlusError(
-					`Circular dependency detected: ${relativePath}`,
+					`Circular dependency detected: ${formatCycleChain(processingStack, relativePath)}`,
 					includeLocation,
 				);
+			}
+
+			// Already-included files are skipped without re-reading; existence was
+			// proven on the first inclusion.
+			if (included.has(relativePath)) {
+				continue;
 			}
 
 			if (!fs.existsSync(relativePath)) {
@@ -129,13 +159,21 @@ function walkLinkedFile(
 				);
 			}
 
-			walkLinkedFile(relativePath, processing, visited, includedLines, origins);
+			walkLinkedFile(
+				relativePath,
+				processing,
+				processingStack,
+				included,
+				includedLines,
+				origins,
+			);
 		} else {
 			includedLines.push(line);
 			origins.push({ file: absolutePath, line: lineNumber });
 		}
 	}
 
+	processingStack.pop();
 	processing.delete(absolutePath);
 }
 
@@ -145,13 +183,21 @@ function walkLinkedFile(
  */
 export function collectLinkedSources(importFiles: string[]): Set<string> {
 	const processing = new Set<string>();
-	const visited = new Set<string>();
+	const processingStack: string[] = [];
+	const included = new Set<string>();
 	const includedLines: string[] = [];
 	const origins: SourceOrigin[] = [];
 	for (const importFile of importFiles) {
-		walkLinkedFile(importFile, processing, visited, includedLines, origins);
+		walkLinkedFile(
+			importFile,
+			processing,
+			processingStack,
+			included,
+			includedLines,
+			origins,
+		);
 	}
-	return visited;
+	return included;
 }
 
 /**
@@ -159,11 +205,19 @@ export function collectLinkedSources(importFiles: string[]): Set<string> {
  */
 export function linkWithOrigins(importFiles: string[]): LinkResult {
 	const processing = new Set<string>();
-	const visited = new Set<string>();
+	const processingStack: string[] = [];
+	const included = new Set<string>();
 	const includedLines: string[] = [];
 	const origins: SourceOrigin[] = [];
 	for (const importFile of importFiles) {
-		walkLinkedFile(importFile, processing, visited, includedLines, origins);
+		walkLinkedFile(
+			importFile,
+			processing,
+			processingStack,
+			included,
+			includedLines,
+			origins,
+		);
 	}
 	return {
 		code: includedLines.join('\n'),
