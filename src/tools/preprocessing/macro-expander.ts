@@ -1,73 +1,126 @@
 import { Macro } from './types';
 
+const STRING_QUOTE_CHARS = new Set(['"', "'", '`']);
+
+export type ExpandMacrosOptions = {
+	/** Nested WGSL block-comment depth carried from a previous line. */
+	initialBlockDepth?: number;
+};
+
+type ProtectedScan = {
+	text: string;
+	regions: string[];
+	blockDepth: number;
+};
+
 /**
- * Expands macros in a line of code
+ * Shield string literals and comments so macro substitution cannot touch them.
+ * WGSL block comments nest; `//` consumes through end of line.
  */
-export function expandMacros(line: string, defines: Map<string, Macro>): string {
-	// Extract and protect string literals
-	const stringLiterals: string[] = [];
-	let inString = false;
-	let stringChar = '';
-	let escaped = false;
-	let currentString = '';
-	let protectedLine = '';
-	
-	// Parse through the line character by character, protecting strings
-	for (let i = 0; i < line.length; i++) {
-		const char = line[i];
-		
-		if (escaped) {
-			// This character is escaped
-			if (inString) {
-				currentString += char;
-			} else {
-				protectedLine += char;
+function protectNonCodeRegions(
+	line: string,
+	initialBlockDepth = 0,
+): ProtectedScan {
+	const regions: string[] = [];
+	let text = '';
+	let index = 0;
+	let blockDepth = initialBlockDepth;
+
+	const pushProtected = (value: string): void => {
+		text += `###PROTECTED_REGION_${regions.length}###`;
+		regions.push(value);
+	};
+
+	const consumeBlockComment = (startIndex: number): number => {
+		let cursor = startIndex;
+		while (cursor < line.length && blockDepth > 0) {
+			if (line.startsWith('/*', cursor)) {
+				blockDepth += 1;
+				cursor += 2;
+				continue;
 			}
-			escaped = false;
-			continue;
-		}
-		
-		if (char === '\\') {
-			// Escape character
-			if (inString) {
-				currentString += char;
-			} else {
-				protectedLine += char;
+			if (line.startsWith('*/', cursor)) {
+				blockDepth -= 1;
+				cursor += 2;
+				continue;
 			}
-			escaped = true;
-			continue;
+			cursor += 1;
 		}
-		
-		if ((char === '"' || char === "'") && (!inString || char === stringChar)) {
-			if (inString) {
-				// End of string
-				currentString += char;
-				stringLiterals.push(currentString);
-				protectedLine += `###STRING_LITERAL_${stringLiterals.length - 1}###`;
-				currentString = '';
-				inString = false;
-			} else {
-				// Start of string
-				inString = true;
-				stringChar = char;
-				currentString = char;
-			}
-			continue;
-		}
-		
-		if (inString) {
-			currentString += char;
-		} else {
-			protectedLine += char;
-		}
+		return cursor;
+	};
+
+	// A line that continues an open block comment is protected until the nest closes.
+	if (blockDepth > 0) {
+		const end = consumeBlockComment(0);
+		pushProtected(line.slice(0, end));
+		index = end;
 	}
-	
-	// Handle unclosed string (shouldn't happen with valid code)
-	if (inString) {
-		stringLiterals.push(currentString);
-		protectedLine += `###STRING_LITERAL_${stringLiterals.length - 1}###`;
+
+	while (index < line.length) {
+		const ch = line[index];
+
+		// Preserve quoted strings so "//" / "/*" inside them are not comments.
+		if (STRING_QUOTE_CHARS.has(ch)) {
+			const start = index;
+			const quote = ch;
+			index += 1;
+			while (index < line.length) {
+				if (line[index] === '\\' && index + 1 < line.length) {
+					index += 2;
+					continue;
+				}
+				if (line[index] === quote) {
+					index += 1;
+					break;
+				}
+				index += 1;
+			}
+			pushProtected(line.slice(start, index));
+			continue;
+		}
+
+		if (line.startsWith('//', index)) {
+			const start = index;
+			index += 2;
+			while (index < line.length && line[index] !== '\n' && line[index] !== '\r') {
+				index += 1;
+			}
+			// Keep the newline (if any) outside the comment so later lines still expand.
+			pushProtected(line.slice(start, index));
+			continue;
+		}
+
+		if (line.startsWith('/*', index)) {
+			const start = index;
+			blockDepth = 1;
+			index = consumeBlockComment(index + 2);
+			pushProtected(line.slice(start, index));
+			continue;
+		}
+
+		text += ch;
+		index += 1;
 	}
-	
+
+	return { text, regions, blockDepth };
+}
+
+/**
+ * Expands macros in a line of code.
+ *
+ * String literals and comments (line and nested block comments) are preserved
+ * verbatim. Pass `initialBlockDepth` when a previous line left a block comment open.
+ */
+export function expandMacros(
+	line: string,
+	defines: Map<string, Macro>,
+	options?: ExpandMacrosOptions,
+): string {
+	const { text: protectedLine, regions } = protectNonCodeRegions(
+		line,
+		options?.initialBlockDepth ?? 0,
+	);
+
 	// Process macros on the protected line
 	let result = protectedLine;
 	let changed = true;
@@ -82,19 +135,22 @@ export function expandMacros(line: string, defines: Map<string, Macro>): string 
 	while (changed && iterationCount < MAX_ITERATIONS) {
 		changed = false;
 		iterationCount++;
-		
+
 		// Process each macro
 		for (const [name, macro] of sortedMacros) {
 			if (!macro.params) {
 				// Special handling for standalone "X is defined" pattern
 				// Only apply this to complete lines that match exactly this pattern
+				// (optionally followed by a protected trailing comment region).
 				const isDefinedRegex = new RegExp(`^\\s*${name}\\s+is\\s+defined\\s*$`);
-				const isDefinedInPreprocessorRegex = new RegExp(`^\\s*${name}\\s+is\\s+defined\\s*(//.*)?$`);
-				
-				if (isDefinedRegex.test(result) || isDefinedInPreprocessorRegex.test(result)) {
+				const isDefinedWithCommentRegex = new RegExp(
+					`^\\s*${name}\\s+is\\s+defined\\s*(###PROTECTED_REGION_\\d+###)?\\s*$`,
+				);
+
+				if (isDefinedRegex.test(result) || isDefinedWithCommentRegex.test(result)) {
 					continue;
 				}
-				
+
 				// Only replace complete identifiers (word boundaries). This also
 				// covers single-letter macros so suffixes inside numeric literals
 				// like 0u / 0xFF / 1e5 / 2A are never partially rewritten.
@@ -184,11 +240,12 @@ export function expandMacros(line: string, defines: Map<string, Macro>): string 
 	if (iterationCount >= MAX_ITERATIONS) {
 		console.warn("Maximum macro expansion iterations reached. Possible recursive macro definition.");
 	}
-	
-	// Restore string literals
-	for (let i = 0; i < stringLiterals.length; i++) {
-		result = result.replace(`###STRING_LITERAL_${i}###`, stringLiterals[i]);
+
+	// Restore protected strings/comments (function form so `$` in source is literal)
+	for (let i = 0; i < regions.length; i++) {
+		const placeholder = `###PROTECTED_REGION_${i}###`;
+		result = result.split(placeholder).join(regions[i]);
 	}
-	
+
 	return result;
 }

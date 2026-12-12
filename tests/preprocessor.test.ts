@@ -326,7 +326,7 @@ const sum = 100 + 200;`;
 			expect(expandMacros(input, defines)).toBe(expected);
 		});
 
-		test('consistently expands macros in comments and code', () => {
+		test('does not expand macros inside comments while expanding code', () => {
 			const defines = new Map<string, Macro>();
 			defines.set('FEATURE', { value: 'enabled' });
 			defines.set('VERSION', { value: '2.0' });
@@ -342,12 +342,12 @@ const sum = 100 + 200;`;
 		  const version = VERSION;
 		}`;
 			const expected = `/* 
-		 * enabled is defined in version 2.0
+		 * FEATURE is defined in version VERSION
 		 * This means:
-		 * enabled is defined
+		 * FEATURE is defined
 		 */
 		if (true) {
-		  // 2.0 is defined as 2.0
+		  // VERSION is defined as 2.0
 		  enabled is defined here
 		  const version = 2.0;
 		}`;
