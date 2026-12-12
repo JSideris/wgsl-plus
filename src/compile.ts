@@ -62,6 +62,44 @@ function formatFromExtension(ext: string): OutputFormat {
 }
 
 /**
+ * True when both paths name the same file identity (same path, symlink target,
+ * or hard link), so writing through `candidate` would mutate `source`.
+ */
+function filesAreSameIdentity(source: string, candidate: string): boolean {
+	const resolvedSource = path.resolve(source);
+	const resolvedCandidate = path.resolve(candidate);
+	if (resolvedSource === resolvedCandidate) {
+		return true;
+	}
+
+	try {
+		if (fs.realpathSync(resolvedSource) === fs.realpathSync(resolvedCandidate)) {
+			return true;
+		}
+	} catch {
+		// ENOENT or other resolve failures — fall through to inode comparison.
+	}
+
+	try {
+		const sourceStat = fs.statSync(resolvedSource);
+		const candidateStat = fs.statSync(resolvedCandidate);
+		return sourceStat.dev === candidateStat.dev && sourceStat.ino === candidateStat.ino;
+	} catch {
+		// Output may not exist yet (ENOENT); path/realpath mismatch means safe.
+		return false;
+	}
+}
+
+function outputTargetsSourceFile(outputPath: string, sourceFiles: Set<string>): boolean {
+	for (const source of sourceFiles) {
+		if (filesAreSameIdentity(source, outputPath)) {
+			return true;
+		}
+	}
+	return false;
+}
+
+/**
  * Compile one or more WGSL-Plus sources: link includes, preprocess macros /
  * conditionals, optionally transform, then emit WGSL / JS / TS.
  */
@@ -98,7 +136,7 @@ export function compile(options: CompileOptions): CompileResult {
 		}
 
 		const sourceFiles = collectLinkedSources(importFiles);
-		if (sourceFiles.has(outputPath)) {
+		if (outputTargetsSourceFile(outputPath, sourceFiles)) {
 			throw new Error(`Output file cannot be one of the import or included files: ${options.output}`);
 		}
 

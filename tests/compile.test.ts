@@ -84,6 +84,42 @@ describe('compile', () => {
 		expect(fs.readFileSync(shared, 'utf8')).toBe(sharedOriginal);
 	});
 
+	test('rejects output that is a symlink to an included source file', () => {
+		const shared = path.join(tempDir, 'shared.wgsl');
+		const root = path.join(tempDir, 'root.wgsl');
+		const outputLink = path.join(tempDir, 'output.wgsl');
+		const sharedOriginal = 'fn shared() -> u32 { return 11; }\n';
+
+		fs.writeFileSync(shared, sharedOriginal);
+		fs.writeFileSync(root, '#include "shared.wgsl"\nfn root() {}\n');
+		fs.symlinkSync(shared, outputLink);
+
+		expect(() => compile({
+			input: root,
+			output: outputLink,
+		})).toThrow(/cannot be one of the (import|included)/i);
+
+		expect(fs.readFileSync(shared, 'utf8')).toBe(sharedOriginal);
+	});
+
+	test('rejects output that is a hard link to an included source file', () => {
+		const shared = path.join(tempDir, 'shared.wgsl');
+		const root = path.join(tempDir, 'root.wgsl');
+		const outputLink = path.join(tempDir, 'output.wgsl');
+		const sharedOriginal = 'fn shared() -> u32 { return 13; }\n';
+
+		fs.writeFileSync(shared, sharedOriginal);
+		fs.writeFileSync(root, '#include "shared.wgsl"\nfn root() {}\n');
+		fs.linkSync(shared, outputLink);
+
+		expect(() => compile({
+			input: root,
+			output: outputLink,
+		})).toThrow(/cannot be one of the (import|included)/i);
+
+		expect(fs.readFileSync(shared, 'utf8')).toBe(sharedOriginal);
+	});
+
 	test('preserves backslashes and template literal characters in JS and TS output', () => {
 		const source = '// C:\\users\\shaders \\n ` ${value}';
 		fs.writeFileSync(inputFile, source);

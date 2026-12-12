@@ -150,5 +150,49 @@ describe('advanced API', () => {
 			expect(result).toContain('fn root()');
 			expect(result).not.toContain('#include');
 		});
+
+		test('preserves closing */ when #include appears after it on the same line', () => {
+			const helper = path.join(tempDir, 'helper.wgsl');
+			const root = path.join(tempDir, 'root.wgsl');
+			fs.writeFileSync(helper, 'fn helper() {}\n');
+			fs.writeFileSync(root, '/*\n*/ #include "helper.wgsl"\nfn root() {}\n');
+
+			const result = advanced.link([root]);
+
+			expect(result).toContain('*/');
+			expect(result).toContain('#include "helper.wgsl"');
+			expect(result).not.toContain('fn helper()');
+			expect(result).toContain('fn root()');
+			expect((result.match(/\/\*/g) || []).length).toBe((result.match(/\*\//g) || []).length);
+		});
+
+		test('preserves inline block comment before #include on the same line', () => {
+			const helper = path.join(tempDir, 'helper.wgsl');
+			const root = path.join(tempDir, 'root.wgsl');
+			fs.writeFileSync(helper, 'fn helper() {}\n');
+			fs.writeFileSync(root, '/* inline */ #include "helper.wgsl"\nfn root() {}\n');
+
+			const result = advanced.link([root]);
+
+			expect(result).toContain('/* inline */');
+			expect(result).toContain('#include "helper.wgsl"');
+			expect(result).not.toContain('fn helper()');
+			expect(result).toContain('fn root()');
+			expect((result.match(/\/\*/g) || []).length).toBe((result.match(/\*\//g) || []).length);
+		});
+
+		test('resolves #include on the next line after a closing */', () => {
+			const helper = path.join(tempDir, 'helper.wgsl');
+			const root = path.join(tempDir, 'root.wgsl');
+			fs.writeFileSync(helper, 'fn helper() {}\n');
+			fs.writeFileSync(root, '/*\n*/\n#include "helper.wgsl"\nfn root() {}\n');
+
+			const result = advanced.link([root]);
+
+			expect(result).toContain('*/');
+			expect(result).toContain('fn helper()');
+			expect(result).toContain('fn root()');
+			expect(result).not.toContain('#include');
+		});
 	});
 });

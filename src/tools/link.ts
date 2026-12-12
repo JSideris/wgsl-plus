@@ -13,7 +13,10 @@ function scanLine(
 ): { depth: number; includePath: string | null } {
 	let depth = blockDepth;
 	let index = 0;
-	let onlyWhitespace = true;
+	// A line that begins inside a block comment already has non-directive content
+	// in the logical shader stream (the open comment), so `#include` later on the
+	// same line after `*/` is not a line-leading preprocessor directive.
+	let onlyWhitespace = blockDepth === 0;
 	let includePath: string | null = null;
 
 	while (index < line.length) {
@@ -25,6 +28,9 @@ function scanLine(
 			}
 			if (line.startsWith('*/', index)) {
 				depth -= 1;
+				// Comment terminators are non-whitespace line content, so a
+				// later `#include` on this line is not a line-leading directive.
+				onlyWhitespace = false;
 				index += 2;
 				continue;
 			}
