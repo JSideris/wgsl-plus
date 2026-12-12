@@ -438,6 +438,66 @@ describe('PER-1828 directive and expression errors', () => {
 		});
 	});
 
+	describe('comments inside macro expansions', () => {
+		test('#define X with nested block comment evaluates in #if X', () => {
+			const source = [
+				'#define X 1 /* outer /* inner */ */',
+				'#if X',
+				'const ok: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expect(advanced.preprocess(source)).toContain('const ok: u32 = 1;');
+
+			const defines = new Map<string, Macro>();
+			defines.set('X', { value: '1 /* outer /* inner */ */' });
+			expect(evaluateExpression('X', defines)).toBe(true);
+		});
+
+		test('#define X with block comment compares equal to 1', () => {
+			const source = [
+				'#define X 1 /* comment */',
+				'#if X == 1',
+				'const ok: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expect(advanced.preprocess(source)).toContain('const ok: u32 = 1;');
+
+			const defines = new Map<string, Macro>();
+			defines.set('X', { value: '1 /* comment */' });
+			expect(evaluateExpression('X == 1', defines)).toBe(true);
+		});
+
+		test('#define X with // comment does not swallow rest of #if expression', () => {
+			const source = [
+				'#define X 1 // trailing comment',
+				'#if X + 1 == 2',
+				'const ok: u32 = 1;',
+				'#else',
+				'const bad: u32 = 1;',
+				'#endif',
+				'#if X + 1 == 3',
+				'const wrong: u32 = 1;',
+				'#else',
+				'const also_ok: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('const ok: u32 = 1;');
+			expect(result).not.toContain('const bad: u32 = 1;');
+			expect(result).toContain('const also_ok: u32 = 1;');
+			expect(result).not.toContain('const wrong: u32 = 1;');
+
+			const defines = new Map<string, Macro>();
+			defines.set('X', { value: '1 // trailing comment' });
+			expect(evaluateExpression('X + 1 == 2', defines)).toBe(true);
+			expect(evaluateExpression('X + 1 == 3', defines)).toBe(false);
+			expect(evaluateExpression('X == 1', defines)).toBe(true);
+		});
+	});
+
 	describe('defined() inside expression comments', () => {
 		test('#if 1 /* defined */ evaluates true without throwing', () => {
 			const source = [

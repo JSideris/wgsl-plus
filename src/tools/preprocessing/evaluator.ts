@@ -1,19 +1,9 @@
 import { Macro } from './types';
 
-function effectiveToken(name: string, defines: Map<string, Macro>): string {
-	const macro = defines.get(name);
-	if (macro && !macro.params) {
-		// Empty macros behave like 0 in comparisons; otherwise use the expansion text.
-		return macro.value || '0';
-	}
-	// Undefined identifiers (and function-like macros without args) keep their spelling
-	// so `RENDERER == VULKAN` can compare the expanded token to the name VULKAN.
-	return name;
-}
-
 /**
  * Strip line and nested block comments from a preprocessor expression.
  * Block comments are replaced with a single space so adjacent tokens do not glue.
+ * Quoted string literals are preserved so delimiters inside them are not treated as comments.
  * Throws when a block comment is left unterminated.
  */
 function stripExpressionComments(expr: string): string {
@@ -40,6 +30,29 @@ function stripExpressionComments(expr: string): string {
 			continue;
 		}
 
+		const ch = expr[index];
+
+		// Preserve quoted strings so "/*" / "//" inside them are not comments.
+		if (ch === '"' || ch === "'") {
+			const quote = ch;
+			result += ch;
+			index += 1;
+			while (index < expr.length) {
+				const c = expr[index];
+				result += c;
+				if (c === '\\' && index + 1 < expr.length) {
+					result += expr[index + 1];
+					index += 2;
+					continue;
+				}
+				index += 1;
+				if (c === quote) {
+					break;
+				}
+			}
+			continue;
+		}
+
 		if (expr.startsWith('//', index)) {
 			break;
 		}
@@ -50,7 +63,7 @@ function stripExpressionComments(expr: string): string {
 			continue;
 		}
 
-		result += expr[index];
+		result += ch;
 		index += 1;
 	}
 
@@ -61,6 +74,24 @@ function stripExpressionComments(expr: string): string {
 	}
 
 	return result;
+}
+
+function effectiveToken(name: string, defines: Map<string, Macro>): string {
+	const macro = defines.get(name);
+	if (macro && !macro.params) {
+		// Empty macros behave like 0 in comparisons; otherwise use the expansion text
+		// with comments stripped so token comparisons stay stable.
+		const value = stripExpressionComments(macro.value || '0').trim();
+		return value || '0';
+	}
+	// Undefined identifiers (and function-like macros without args) keep their spelling
+	// so `RENDERER == VULKAN` can compare the expanded token to the name VULKAN.
+	return name;
+}
+
+function expandMacroValue(macro: Macro): string {
+	const stripped = stripExpressionComments(macro.value || '0').trim();
+	return stripped || '0';
 }
 
 /**
@@ -109,13 +140,14 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 		},
 	);
 
-	// Replace undefined identifiers and function-like macros with 0
+	// Replace undefined identifiers and function-like macros with 0.
+	// Strip comments from macro values before insertion so `//` in a value cannot
+	// swallow the rest of the surrounding #if expression.
 	expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (match, identifier) => {
 		const macro = defines.get(identifier);
 
 		if (macro && !macro.params) {
-			// For defined macros, use their value
-			return macro.value || "0";
+			return expandMacroValue(macro);
 		} else {
 			// For undefined identifiers or function-like macros without args
 			return "0";
@@ -124,6 +156,10 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 
 	// Macro expansions may introduce new identifiers; treat any leftovers as 0
 	expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, '0');
+
+	// Strip comments again after expansion (nested block comments from macro values
+	// are not valid JavaScript comments and must be removed with WGSL nesting rules).
+	expr = stripExpressionComments(expr);
 
 	// Process the expression to convert C-style operators to JavaScript
 	expr = expr.replace(/(\s*)(!=|==|&&|\|\||!)(\s*)/g, (match, before, op, after) => {
