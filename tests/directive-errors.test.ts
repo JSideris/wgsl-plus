@@ -453,23 +453,53 @@ describe('PER-1828 directive and expression errors', () => {
 		});
 
 		test('string literal introduced via macro expansion throws', () => {
-			const source = [
-				'#define X "hello"',
-				'#if X',
-				'const bad: u32 = 1;',
-				'#endif',
-			].join('\n');
-
-			expectWgslPlusError(
-				() => advanced.preprocess(source),
+			const cases: Array<{ source: string; line: number }> = [
 				{
-					message: /string|Malformed/i,
+					source: ['#define X "hello"', '#if X', 'const bad: u32 = 1;', '#endif'].join('\n'),
 					line: 2,
 				},
-			);
+				{
+					source: ["#define X 'a'", '#if X', 'const bad: u32 = 1;', '#endif'].join('\n'),
+					line: 2,
+				},
+				{
+					source: ['#define X "/*"', '#if X', 'const bad: u32 = 1;', '#endif'].join('\n'),
+					line: 2,
+				},
+				{
+					source: ['#define X `hi`', '#if X', 'const bad: u32 = 1;', '#endif'].join('\n'),
+					line: 2,
+				},
+				{
+					source: [
+						'#define X "foo"',
+						'#define Y "foo"',
+						'#if X == Y',
+						'const bad: u32 = 1;',
+						'#endif',
+					].join('\n'),
+					line: 3,
+				},
+			];
+
+			for (const { source, line } of cases) {
+				expectWgslPlusError(
+					() => advanced.preprocess(source),
+					{
+						message: /string|Malformed/i,
+						line,
+					},
+				);
+			}
 
 			const defines = new Map<string, Macro>();
 			defines.set('X', { value: '"hello"' });
+			expect(() => evaluateExpression('X', defines)).toThrow(/string|Malformed/i);
+			defines.set('X', { value: "'a'" });
+			expect(() => evaluateExpression('X', defines)).toThrow(/string|Malformed/i);
+			defines.set('X', { value: '"/*"' });
+			expect(() => evaluateExpression('X', defines)).toThrow(/string|Malformed/i);
+			defines.set('X', { value: '`hi`' });
 			expect(() => evaluateExpression('X', defines)).toThrow(/string|Malformed/i);
 		});
 

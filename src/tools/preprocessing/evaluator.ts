@@ -1,9 +1,24 @@
 import { Macro } from './types';
 
+const STRING_QUOTE_CHARS = new Set(['"', "'", '`']);
+
+function hasStringLiteral(expr: string): boolean {
+	return /["'`]/.test(expr);
+}
+
+function rejectStringLiterals(expr: string, originalExpr: string): void {
+	if (hasStringLiteral(expr)) {
+		throw new Error(
+			`Malformed preprocessor expression: "${originalExpr.trim()}" (string literals are not allowed)`,
+		);
+	}
+}
+
 /**
  * Strip line and nested block comments from a preprocessor expression or macro value.
  * Block comments are replaced with a single space so adjacent tokens do not glue.
- * Quoted string literals are preserved so delimiters inside them are not treated as comments.
+ * Quoted string literals (including template literals) are preserved so delimiters
+ * inside them are not treated as comments.
  * Throws when a block comment is left unterminated.
  */
 export function stripPreprocessorComments(expr: string): string {
@@ -32,8 +47,8 @@ export function stripPreprocessorComments(expr: string): string {
 
 		const ch = expr[index];
 
-		// Preserve quoted strings so "/*" / "//" inside them are not comments.
-		if (ch === '"' || ch === "'") {
+		// Preserve quoted strings so "/*" / "//" / `/*` inside them are not comments.
+		if (STRING_QUOTE_CHARS.has(ch)) {
 			const quote = ch;
 			result += ch;
 			index += 1;
@@ -114,11 +129,7 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 	}
 
 	// C-style #if does not allow string literals; never let JS treat them as truthy.
-	if (/["']/.test(expr)) {
-		throw new Error(
-			`Malformed preprocessor expression: "${originalExpr.trim()}" (string literals are not allowed)`,
-		);
-	}
+	rejectStringLiterals(expr, originalExpr);
 
 	// Replace defined() operator
 	expr = expr.replace(/defined\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)/g, (_, name) => {
@@ -147,19 +158,24 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 		},
 	);
 
-	// Replace undefined identifiers and function-like macros with 0.
-	// Strip comments from macro values before insertion so `//` in a value cannot
-	// swallow the rest of the surrounding #if expression.
+	// Replace defined macros (comments already stripped from values).
+	// Do this before unknown-identifier zeroing so quotes inside expanded values
+	// are still visible to the string-literal check below.
 	expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (match, identifier) => {
 		const macro = defines.get(identifier);
 
 		if (macro && !macro.params) {
 			return expandMacroValue(macro);
 		} else {
-			// For undefined identifiers or function-like macros without args
-			return "0";
+			// Leave undefined identifiers for the next pass so we can reject
+			// string literals introduced by expansion first.
+			return match;
 		}
 	});
+
+	// Reject strings introduced by macro expansion BEFORE turning leftover
+	// identifiers (including words inside quotes) into 0.
+	rejectStringLiterals(expr, originalExpr);
 
 	// Macro expansions may introduce new identifiers; treat any leftovers as 0
 	expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, '0');
@@ -167,14 +183,6 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 	// Strip comments again after expansion (nested block comments from macro values
 	// are not valid JavaScript comments and must be removed with WGSL nesting rules).
 	expr = stripPreprocessorComments(expr);
-
-	// Macro expansions can introduce string literals (e.g. #define X "hello"; #if X).
-	// Reject them after expansion so they never evaluate as truthy JS strings.
-	if (/["']/.test(expr)) {
-		throw new Error(
-			`Malformed preprocessor expression: "${originalExpr.trim()}" (string literals are not allowed)`,
-		);
-	}
 
 	// Process the expression to convert C-style operators to JavaScript
 	expr = expr.replace(/(\s*)(!=|==|&&|\|\||!)(\s*)/g, (match, before, op, after) => {
