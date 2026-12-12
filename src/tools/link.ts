@@ -443,15 +443,58 @@ function createLinkContext(): LinkContext {
 }
 
 /**
- * Collect absolute paths of every source file touched by linking
- * (top-level inputs and all transitively `#include`d files).
+ * Unconditionally discover every `#include` target (active and inactive) for
+ * overwrite protection. Stays linear via `visited`, records missing paths, and
+ * never throws on cycles or absent files — linking still enforces those errors.
+ */
+function collectReferencedSources(
+	filePath: string,
+	visited: Set<string>,
+	referenced: Set<string>,
+): void {
+	const absolutePath = path.resolve(filePath);
+	if (visited.has(absolutePath)) {
+		return;
+	}
+	visited.add(absolutePath);
+	referenced.add(absolutePath);
+
+	if (!fs.existsSync(absolutePath)) {
+		return;
+	}
+
+	const content = fs.readFileSync(absolutePath, 'utf-8');
+	const lines = splitLines(content);
+	let blockDepth = 0;
+
+	for (const line of lines) {
+		const { depth, directive } = scanDirectiveLine(line, blockDepth);
+		blockDepth = depth;
+		if (directive === null) {
+			continue;
+		}
+		const includeMatch = directive.match(INCLUDE_PATTERN);
+		if (!includeMatch) {
+			continue;
+		}
+		const targetPath = resolveIncludePath(absolutePath, includeMatch[1]);
+		referenced.add(targetPath);
+		collectReferencedSources(targetPath, visited, referenced);
+	}
+}
+
+/**
+ * Collect absolute paths of every source file referenced by linking
+ * (top-level inputs and all transitively `#include`d files, including those
+ * only mentioned inside inactive conditional branches).
  */
 export function collectLinkedSources(importFiles: string[]): Set<string> {
-	const ctx = createLinkContext();
+	const visited = new Set<string>();
+	const referenced = new Set<string>();
 	for (const importFile of importFiles) {
-		walkLinkedFile(importFile, ctx);
+		collectReferencedSources(importFile, visited, referenced);
 	}
-	return ctx.included;
+	return referenced;
 }
 
 /**

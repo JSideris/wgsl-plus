@@ -84,6 +84,63 @@ describe('compile', () => {
 		expect(fs.readFileSync(shared, 'utf8')).toBe(sharedOriginal);
 	});
 
+	test('rejects output that would overwrite a file included only in an inactive branch', () => {
+		const common = path.join(tempDir, 'common.wgsl');
+		const root = path.join(tempDir, 'main.wgsl');
+		const commonOriginal = 'fn common() {}\n';
+
+		fs.writeFileSync(common, commonOriginal);
+		fs.writeFileSync(
+			root,
+			'#if 0\n#include "common.wgsl"\n#endif\nfn main() {}\n',
+		);
+
+		expect(() => compile({
+			input: root,
+			output: common,
+		})).toThrow(/cannot be one of the (import|included)/i);
+
+		expect(fs.readFileSync(common, 'utf8')).toBe(commonOriginal);
+	});
+
+	test('rejects output that would overwrite a transitive include of an inactive include', () => {
+		const nested = path.join(tempDir, 'nested.wgsl');
+		const common = path.join(tempDir, 'common.wgsl');
+		const root = path.join(tempDir, 'main.wgsl');
+		const nestedOriginal = 'fn nested() {}\n';
+
+		fs.writeFileSync(nested, nestedOriginal);
+		fs.writeFileSync(common, '#include "nested.wgsl"\nfn common() {}\n');
+		fs.writeFileSync(
+			root,
+			'#if 0\n#include "common.wgsl"\n#endif\nfn main() {}\n',
+		);
+
+		expect(() => compile({
+			input: root,
+			output: nested,
+		})).toThrow(/cannot be one of the (import|included)/i);
+
+		expect(fs.readFileSync(nested, 'utf8')).toBe(nestedOriginal);
+	});
+
+	test('rejects output targeting a missing inactive include path', () => {
+		const missing = path.join(tempDir, 'missing.wgsl');
+		const root = path.join(tempDir, 'main.wgsl');
+
+		fs.writeFileSync(
+			root,
+			'#if 0\n#include "missing.wgsl"\n#endif\nfn main() {}\n',
+		);
+
+		expect(() => compile({
+			input: root,
+			output: missing,
+		})).toThrow(/cannot be one of the (import|included)/i);
+
+		expect(fs.existsSync(missing)).toBe(false);
+	});
+
 	test('rejects output that is a symlink to an included source file', () => {
 		const shared = path.join(tempDir, 'shared.wgsl');
 		const root = path.join(tempDir, 'root.wgsl');
