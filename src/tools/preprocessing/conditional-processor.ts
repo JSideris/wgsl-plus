@@ -61,14 +61,23 @@ function scanDirectiveLine(
 		}
 
 		const ch = line[index];
-		if (ch === '"' || ch === "'") {
+		// Skip quoted values including template literals so delimiters like `/*`
+		// are not treated as real block-comment openers.
+		if (ch === '"' || ch === "'" || ch === '`') {
 			const quote = ch;
 			onlyWhitespace = false;
 			index += 1;
-			while (index < line.length && line[index] !== quote) {
-				index += line[index] === '\\' ? 2 : 1;
+			while (index < line.length) {
+				if (line[index] === '\\' && index + 1 < line.length) {
+					index += 2;
+					continue;
+				}
+				if (line[index] === quote) {
+					index += 1;
+					break;
+				}
+				index += 1;
 			}
-			index += 1;
 			continue;
 		}
 		if (onlyWhitespace && /\s/.test(ch)) {

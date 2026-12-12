@@ -158,26 +158,29 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 		},
 	);
 
-	// Replace defined macros (comments already stripped from values).
-	// Do this before unknown-identifier zeroing so quotes inside expanded values
-	// are still visible to the string-literal check below.
-	expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (match, identifier) => {
-		const macro = defines.get(identifier);
-
-		if (macro && !macro.params) {
-			return expandMacroValue(macro);
-		} else {
-			// Leave undefined identifiers for the next pass so we can reject
-			// string literals introduced by expansion first.
+	// Expand object-like macros to a fixed point so aliases like
+	// #define X Y / #define Y "hello" still surface the string for validation.
+	const MAX_MACRO_PASSES = 100;
+	for (let pass = 0; pass < MAX_MACRO_PASSES; pass++) {
+		let changed = false;
+		expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (match, identifier) => {
+			const macro = defines.get(identifier);
+			if (macro && !macro.params) {
+				changed = true;
+				return expandMacroValue(macro);
+			}
 			return match;
+		});
+		if (!changed) {
+			break;
 		}
-	});
+	}
 
 	// Reject strings introduced by macro expansion BEFORE turning leftover
 	// identifiers (including words inside quotes) into 0.
 	rejectStringLiterals(expr, originalExpr);
 
-	// Macro expansions may introduce new identifiers; treat any leftovers as 0
+	// Remaining identifiers are undefined (or unexpanded function-like macros).
 	expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, '0');
 
 	// Strip comments again after expansion (nested block comments from macro values

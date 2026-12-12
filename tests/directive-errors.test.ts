@@ -503,6 +503,51 @@ describe('PER-1828 directive and expression errors', () => {
 			expect(() => evaluateExpression('X', defines)).toThrow(/string|Malformed/i);
 		});
 
+		test('backtick-quoted /* in #define does not break directive scanning', () => {
+			const source = [
+				'#define X `/*`',
+				'#if X',
+				'const bad: u32 = 1;',
+				'#endif',
+				'fn ok() {}',
+			].join('\n');
+
+			expectWgslPlusError(
+				() => advanced.preprocess(source),
+				{
+					message: /string|Malformed/i,
+					line: 2,
+				},
+			);
+
+			// Directives must not leak into output when the error is caught upstream;
+			// compiling via preprocess should throw before emitting leftover #if lines.
+			expect(() => advanced.preprocess(source)).toThrow(WgslPlusError);
+		});
+
+		test('aliased macro that expands to a string still throws', () => {
+			const source = [
+				'#define X Y',
+				'#define Y "hello"',
+				'#if X',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expectWgslPlusError(
+				() => advanced.preprocess(source),
+				{
+					message: /string|Malformed/i,
+					line: 3,
+				},
+			);
+
+			const defines = new Map<string, Macro>();
+			defines.set('X', { value: 'Y' });
+			defines.set('Y', { value: '"hello"' });
+			expect(() => evaluateExpression('X', defines)).toThrow(/string|Malformed/i);
+		});
+
 		test('string literal #if inside include reports file and line', () => {
 			const helper = write('helper.wgsl', [
 				'fn helper_ok() {}',
