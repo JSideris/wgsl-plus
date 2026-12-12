@@ -107,6 +107,53 @@ function protectNonCodeRegions(
 }
 
 /**
+ * True when concatenating `left` + `right` would form a comment token
+ * (line comment, block-comment open, or block-comment close).
+ */
+function wouldFormCommentToken(left: string, right: string): boolean {
+	if (!left || !right) {
+		return false;
+	}
+	const a = left[left.length - 1];
+	const b = right[0];
+	return (a === '/' && (b === '/' || b === '*')) || (a === '*' && b === '/');
+}
+
+/**
+ * Splice preserved block-comment markers and a macro expansion after `prefix`
+ * without ever turning `/` + `/*` into `//` (or forming `/*` / comment-closers).
+ *
+ * Markers are opaque (`###N###`), so spacing before comments is based on the
+ * fact that preserved invocation-gap markers always restore to block comments
+ * starting with `/`. Spacing before the expansion uses the expansion text.
+ */
+function spliceInvocationExpansion(
+	prefix: string,
+	preservedCommentMarkers: string,
+	expansion: string,
+): string {
+	let out = prefix;
+
+	if (preservedCommentMarkers) {
+		// Restored markers begin with `/*` (a `/`), so guard `/`+`/` and `*`+`/`.
+		if (out.endsWith('/') || out.endsWith('*')) {
+			out += ' ';
+		}
+		out += preservedCommentMarkers;
+		// A restored block comment ends with `/` from `*/`, which is safe before
+		// whatever the expansion starts with (`*//`, `*/*`, `*/(` …).
+		out += expansion;
+		return out;
+	}
+
+	if (wouldFormCommentToken(out, expansion)) {
+		out += ' ';
+	}
+	out += expansion;
+	return out;
+}
+
+/**
  * Expands macros in a line of code.
  *
  * String literals and comments (line and nested block comments) are preserved
@@ -231,10 +278,19 @@ export function expandMacros(
 						expansion = expansion.replace(paramRegex, args[j]);
 					}
 
-					// Add to the result
-					newResult += result.substring(lastIndex, startIndex) + (match[1].match(new RegExp(`${marker}\\d+${marker}`, 'g')) || []).join('') + expansion;
+					// Preserve intervening block-comment markers before the expansion,
+					// but never let `/`+`/*` (or similar) fuse into a comment token.
+					const prefix = result.substring(lastIndex, startIndex);
+					const preservedComments = (match[1].match(new RegExp(`${marker}\\d+${marker}`, 'g')) || []).join('');
+					newResult += spliceInvocationExpansion(prefix, preservedComments, expansion);
 					lastIndex = i;
 					functionMacroChanged = true;
+
+					// Prevent a trailing `/` or `*` in the expansion from fusing with the
+					// next source character (e.g. `2*` + `/b` looking like a comment closer).
+					if (lastIndex < result.length && wouldFormCommentToken(newResult, result[lastIndex])) {
+						newResult += ' ';
+					}
 
 					// Update the regex's lastIndex to avoid matching within the expansion
 					functionLikeRegex.lastIndex = i;

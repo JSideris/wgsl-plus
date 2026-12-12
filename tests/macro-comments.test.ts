@@ -37,6 +37,47 @@ describe('PER-1829 macros are not expanded inside comments', () => {
 			expect(expandMacros('ADD "text" (1, 2)', defines)).toBe('ADD "text" (1, 2)');
 		});
 
+		test('moved block comments after / do not form // line comments', () => {
+			defines.set('F', { value: '(x)', params: ['x'] });
+
+			const tight = expandMacros('let x = a/F/* note */(2);', defines);
+			expect(tight).not.toMatch(/a\/\//); // must not become a//*
+			expect(tight).toContain('/* note */');
+			expect(tight).toBe('let x = a/ /* note */(2);');
+
+			const spaced = expandMacros('let x = a / F/* note */(2);', defines);
+			expect(spaced).not.toMatch(/a\s+\/\/\*/);
+			expect(spaced).toContain('/* note */');
+			expect(spaced).toBe('let x = a / /* note */(2);');
+
+			const chained = expandMacros('let x = a/F/* note */(2)/b;', defines);
+			expect(chained).not.toMatch(/a\/\//);
+			expect(chained).toBe('let x = a/ /* note */(2)/b;');
+
+			const multi = expandMacros('let x = a/F/* one *//* two */(2);', defines);
+			expect(multi).not.toMatch(/a\/\//);
+			// Adjacent block comments may touch as `*//*`; that is not a line comment.
+			expect(multi).toBe('let x = a/ /* one *//* two */(2);');
+		});
+
+		test('expansion adjacent to / or * does not merge into comment tokens', () => {
+			defines.set('STAR', { value: '*x', params: ['x'] });
+			defines.set('SLASH', { value: '/x', params: ['x'] });
+			defines.set('ENDSTAR', { value: 'x*', params: ['x'] });
+
+			// `/` + expansion starting with `*` must not become `/*`
+			expect(expandMacros('let x = a/STAR(2);', defines)).toBe('let x = a/ *2;');
+			expect(expandMacros('let x = a/STAR/* note */(2);', defines)).toBe(
+				'let x = a/ /* note */*2;',
+			);
+
+			// `*` + expansion starting with `/` must not become `*/`
+			expect(expandMacros('let x = a*SLASH(2);', defines)).toBe('let x = a* /2;');
+
+			// Trailing `*` glued to a following `/` would look like a comment closer
+			expect(expandMacros('let x = ENDSTAR(2)/b;', defines)).toBe('let x = 2* /b;');
+		});
+
 		test('object-like macros in whole-line // comments stay verbatim', () => {
 			expect(expandMacros('// FOO is the answer', defines)).toBe('// FOO is the answer');
 		});
@@ -227,6 +268,20 @@ let x = 42;`;
 
 		test('strict unknown-directive errors from PER-1828 still fire outside comments', () => {
 			expect(() => advanced.preprocess('#pragma once\nfn main() {}\n')).toThrow(WgslPlusError);
+		});
+
+		test('preprocess keeps division after F/* note */(2) from becoming //', () => {
+			const source = [
+				'#define F(x) (x)',
+				'let x = a/F/* note */(2);',
+				'let y = a/F/* note */(2)/b;',
+				'',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).not.toMatch(/a\/\//);
+			expect(result).toContain('let x = a/ /* note */(2);');
+			expect(result).toContain('let y = a/ /* note */(2)/b;');
 		});
 	});
 });
