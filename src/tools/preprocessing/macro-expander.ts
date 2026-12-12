@@ -294,6 +294,23 @@ function replacementStartsWithOpenParen(text: string): boolean {
 	return afterGap < text.length && text[afterGap] === '(';
 }
 
+/** True for empty string and text that is only whitespace / complete block comments. */
+function isOnlyWhitespaceAndBlockComments(text: string): boolean {
+	let i = 0;
+	while (i < text.length) {
+		if (isWhitespace(text[i])) {
+			i += 1;
+			continue;
+		}
+		if (text.startsWith('/*', i)) {
+			i = skipBlockComment(text, i);
+			continue;
+		}
+		return false;
+	}
+	return true;
+}
+
 /**
  * True when `text` ends in code with a function-like macro name, ignoring
  * trailing whitespace and complete block comments.
@@ -424,7 +441,14 @@ export function expandMacros(
 				return;
 			}
 
-			pendingFunctionMacro = replacementEndsWithFunctionLikeName(replacement, defines);
+			// Empty / whitespace / complete block-comment replacements must not
+			// clear a pending function-like name (F EMPTY OPEN …).
+			if (!isOnlyWhitespaceAndBlockComments(replacement)) {
+				pendingFunctionMacro = replacementEndsWithFunctionLikeName(
+					replacement,
+					defines,
+				);
+			}
 
 			const spacedBefore = wouldFormCommentToken(prefix, replacement);
 			const replacementStart = prefix.length + (spacedBefore ? 1 : 0);

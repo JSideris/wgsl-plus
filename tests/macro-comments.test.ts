@@ -133,6 +133,28 @@ describe('PER-1829 macros are not expanded inside comments', () => {
 			);
 		});
 
+		test('empty intervening macros preserve pending function-like names', () => {
+			defines.set('F', { value: '1', params: ['x'] });
+			defines.set('EMPTY', { value: '' });
+			defines.set('OPEN', { value: '(' });
+			defines.set('BAD', { value: 'x', params: ['x'] });
+
+			expect(expandMacros('F EMPTY OPEN BAD(1,2))', defines)).toBe('1');
+		});
+
+		test('comment-only intervening macros preserve pending function-like names', () => {
+			defines.set('F', { value: '1', params: ['x'] });
+			defines.set('COMMENT_ONLY', { value: '/* note */' });
+			defines.set('OPEN', { value: '(' });
+			defines.set('BAD', { value: 'x', params: ['x'] });
+
+			// Pending stays true across COMMENT_ONLY so BAD is not expanded first;
+			// the introduced gap comment is kept like F /* note */(…).
+			expect(expandMacros('F COMMENT_ONLY OPEN BAD(1,2))', defines)).toBe(
+				'/* note */1',
+			);
+		});
+
 		test('many parenthesized object-like macros on one line all expand', () => {
 			defines.set('X', { value: '(1)' });
 			const input = Array(150).fill('X').join(' + ');
