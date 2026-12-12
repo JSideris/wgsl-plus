@@ -4,6 +4,7 @@ import * as path from 'path';
 import { execFileSync } from 'child_process';
 import { compile, advanced, WgslPlusError } from '../src/index';
 import { evaluateExpression } from '../src/tools/preprocessing/evaluator';
+import { processConditionals } from '../src/tools/preprocessing/conditional-processor';
 import { Macro } from '../src/tools/preprocessing/types';
 
 describe('PER-1828 directive and expression errors', () => {
@@ -435,6 +436,97 @@ describe('PER-1828 directive and expression errors', () => {
 			const result = advanced.preprocess(source);
 			expect(result).toContain('#binding "data"');
 			expect(result).toContain('#entrypoint "main"');
+		});
+	});
+
+	describe('string literals in #if expressions', () => {
+		test('#if with quoted string throws WgslPlusError', () => {
+			for (const expr of ['#if "/*"', '#if "hello"', '#if ""', "#if 'a'"]) {
+				expectWgslPlusError(
+					() => advanced.preprocess(`${expr}\nconst x: u32 = 1;\n#endif\n`),
+					{
+						message: /string|Malformed/i,
+						line: 1,
+					},
+				);
+			}
+		});
+
+		test('string literal #if inside include reports file and line', () => {
+			const helper = write('helper.wgsl', [
+				'fn helper_ok() {}',
+				'#if "hello"',
+				'fn bad() {}',
+				'#endif',
+				'',
+			].join('\n'));
+			const root = write('root.wgsl', '#include "helper.wgsl"\nfn root() {}\n');
+
+			expectWgslPlusError(
+				() => compile({ input: root }),
+				{
+					message: /string|Malformed/i,
+					file: helper,
+					line: 2,
+				},
+			);
+		});
+	});
+
+	describe('comments stripped from #define values', () => {
+		test('trailing // in #define does not pollute dependent macro values', () => {
+			const source = [
+				'#define X 1 // comment',
+				'#define Y X + 1',
+				'#if Y == 2',
+				'const ok: u32 = 1;',
+				'#else',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('const ok: u32 = 1;');
+			expect(result).not.toContain('const bad: u32 = 1;');
+		});
+
+		test('nested block comments in #define do not pollute dependent macro values', () => {
+			const source = [
+				'#define X 1 /* outer /* inner */ */',
+				'#define Y X + 1',
+				'#if Y == 2',
+				'const ok: u32 = 1;',
+				'#else',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('const ok: u32 = 1;');
+			expect(result).not.toContain('const bad: u32 = 1;');
+		});
+
+		test('quoted /* in #define inside inactive branch still works', () => {
+			const source = [
+				'#if 0',
+				'#define TEXT "/*"',
+				'#endif',
+				'fn ok() {}',
+			].join('\n');
+
+			expect(advanced.preprocess(source)).toBe('fn ok() {}');
+		});
+
+		test('stored #define values have comments stripped before dependent expansion', () => {
+			const defines = new Map<string, Macro>();
+			processConditionals([
+				'#define X 1 /* outer /* inner */ */',
+				'#define Y X + 1',
+			], defines);
+
+			expect(defines.get('X')?.value).toMatch(/^1\s*$/);
+			expect(defines.get('Y')?.value).toMatch(/^1\s*\+\s*1\s*$/);
+			expect(defines.get('Y')?.value).not.toMatch(/\/\*|\/\//);
 		});
 	});
 

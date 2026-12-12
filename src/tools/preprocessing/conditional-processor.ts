@@ -1,8 +1,13 @@
 import { Macro, ConditionalState } from './types';
-import { evaluateExpression } from './evaluator';
+import { evaluateExpression, stripPreprocessorComments } from './evaluator';
 import { expandMacros } from './macro-expander';
 import { WgslPlusError } from '../../error';
 import { SourceOrigin } from '../../source-origin';
+
+/** Strip line/block comments from a #define value (quote-aware), then trim. */
+function sanitizeDefineValue(value: string): string {
+	return stripPreprocessorComments(value).trim();
+}
 
 type ConditionalFrame = ConditionalState & {
 	origin: SourceOrigin;
@@ -145,6 +150,15 @@ export function processConditionals(
 		}
 	};
 
+	const sanitizeAt = (value: string, index: number): string => {
+		try {
+			return sanitizeDefineValue(value);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			return throwAt(index, message);
+		}
+	};
+
 	const requireMacroName = (
 		directiveLine: string,
 		kind: string,
@@ -206,8 +220,8 @@ export function processConditionals(
 						const [, name, paramsStr, value] = functionLikeMatch;
 						const params = paramsStr.split(",").map(param => param.trim());
 
-						// Store the unexpanded value for function-like macros
-						defines.set(name, { value: value || "", params });
+						// Store the unexpanded value for function-like macros (comments stripped)
+						defines.set(name, { value: sanitizeAt(value || "", i), params });
 					} else {
 						// Simple macro - extract the name first
 						const macroNameMatch = directiveLine.match(/^#define\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
@@ -216,10 +230,11 @@ export function processConditionals(
 						}
 						const [, name] = macroNameMatch;
 						const valueStartIndex = directiveLine.indexOf(name) + name.length;
-						const value = directiveLine.substring(valueStartIndex).trim();
+						const value = sanitizeAt(directiveLine.substring(valueStartIndex), i);
 
-						// For simple macros, expand any referenced macros in the value
-						const expandedValue = value ? expandAt(value, new Map(defines), i) : "";
+						// For simple macros, expand any referenced macros in the value,
+						// then strip comments again so expansions cannot reintroduce them.
+						const expandedValue = value ? sanitizeAt(expandAt(value, new Map(defines), i), i) : "";
 
 						defines.set(name, { value: expandedValue });
 					}

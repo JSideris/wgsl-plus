@@ -1,12 +1,12 @@
 import { Macro } from './types';
 
 /**
- * Strip line and nested block comments from a preprocessor expression.
+ * Strip line and nested block comments from a preprocessor expression or macro value.
  * Block comments are replaced with a single space so adjacent tokens do not glue.
  * Quoted string literals are preserved so delimiters inside them are not treated as comments.
  * Throws when a block comment is left unterminated.
  */
-function stripExpressionComments(expr: string): string {
+export function stripPreprocessorComments(expr: string): string {
 	let result = '';
 	let index = 0;
 	let blockDepth = 0;
@@ -81,7 +81,7 @@ function effectiveToken(name: string, defines: Map<string, Macro>): string {
 	if (macro && !macro.params) {
 		// Empty macros behave like 0 in comparisons; otherwise use the expansion text
 		// with comments stripped so token comparisons stay stable.
-		const value = stripExpressionComments(macro.value || '0').trim();
+		const value = stripPreprocessorComments(macro.value || '0').trim();
 		return value || '0';
 	}
 	// Undefined identifiers (and function-like macros without args) keep their spelling
@@ -90,7 +90,7 @@ function effectiveToken(name: string, defines: Map<string, Macro>): string {
 }
 
 function expandMacroValue(macro: Macro): string {
-	const stripped = stripExpressionComments(macro.value || '0').trim();
+	const stripped = stripPreprocessorComments(macro.value || '0').trim();
 	return stripped || '0';
 }
 
@@ -107,10 +107,17 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 
 	// Remove comments before defined() validation / evaluation so words inside
 	// /* defined */ or // defined() are not treated as operators.
-	expr = stripExpressionComments(expr);
+	expr = stripPreprocessorComments(expr);
 
 	if (!expr.trim()) {
 		throw new Error(`Malformed preprocessor expression: empty condition`);
+	}
+
+	// C-style #if does not allow string literals; never let JS treat them as truthy.
+	if (/["']/.test(expr)) {
+		throw new Error(
+			`Malformed preprocessor expression: "${originalExpr.trim()}" (string literals are not allowed)`,
+		);
 	}
 
 	// Replace defined() operator
@@ -159,7 +166,7 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 
 	// Strip comments again after expansion (nested block comments from macro values
 	// are not valid JavaScript comments and must be removed with WGSL nesting rules).
-	expr = stripExpressionComments(expr);
+	expr = stripPreprocessorComments(expr);
 
 	// Process the expression to convert C-style operators to JavaScript
 	expr = expr.replace(/(\s*)(!=|==|&&|\|\||!)(\s*)/g, (match, before, op, after) => {
