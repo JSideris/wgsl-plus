@@ -91,5 +91,64 @@ describe('advanced API', () => {
 
 			expect(() => advanced.link([a])).toThrow(/Circular dependency detected/);
 		});
+
+		test('preserves indented #include inside a multi-line block comment', () => {
+			const root = path.join(tempDir, 'root.wgsl');
+			const source = [
+				'/*',
+				'  #include "missing.wgsl"',
+				'*/',
+				'fn root() {}',
+				'',
+			].join('\n');
+			fs.writeFileSync(root, source);
+
+			const result = advanced.link([root]);
+
+			expect(result).toContain('  #include "missing.wgsl"');
+			expect(result).toContain('fn root()');
+		});
+
+		test('preserves #include inside nested WGSL block comments', () => {
+			const root = path.join(tempDir, 'root.wgsl');
+			const source = [
+				'/* outer',
+				'  /* inner',
+				'  #include "missing.wgsl"',
+				'  */',
+				'*/',
+				'fn root() {}',
+				'',
+			].join('\n');
+			fs.writeFileSync(root, source);
+
+			const result = advanced.link([root]);
+
+			expect(result).toContain('#include "missing.wgsl"');
+			expect(result).toContain('fn root()');
+		});
+
+		test('preserves #include inside a line comment', () => {
+			const root = path.join(tempDir, 'root.wgsl');
+			fs.writeFileSync(root, '// #include "missing.wgsl"\nfn root() {}\n');
+
+			const result = advanced.link([root]);
+
+			expect(result).toContain('// #include "missing.wgsl"');
+			expect(result).toContain('fn root()');
+		});
+
+		test('still resolves genuine indented #include outside comments', () => {
+			const helper = path.join(tempDir, 'helper.wgsl');
+			const root = path.join(tempDir, 'root.wgsl');
+			fs.writeFileSync(helper, 'fn helper() {}\n');
+			fs.writeFileSync(root, '  #include "helper.wgsl"\nfn root() {}\n');
+
+			const result = advanced.link([root]);
+
+			expect(result).toContain('fn helper()');
+			expect(result).toContain('fn root()');
+			expect(result).not.toContain('#include');
+		});
 	});
 });

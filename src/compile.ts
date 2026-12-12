@@ -3,7 +3,7 @@ import * as path from 'path';
 import prettify from './tools/prettify';
 import minify from './tools/minify';
 import obfuscate from './tools/obfuscation/obfuscate';
-import link from './tools/link';
+import link, { collectLinkedSources } from './tools/link';
 import generateOutput from './tools/generate-output';
 import preprocessWgsl from './tools/preprocessing/preprocess-wgsl';
 
@@ -93,13 +93,15 @@ export function compile(options: CompileOptions): CompileResult {
 	if (options.output) {
 		outputPath = path.resolve(options.output);
 		const outputExt = path.extname(outputPath);
-		const importPaths = importFiles.map(file => path.resolve(file));
-		if (importPaths.includes(outputPath)) {
-			throw new Error(`Output file cannot be one of the import files: ${options.output}`);
-		}
 		if (!['.wgsl', '.js', '.ts'].includes(outputExt)) {
 			throw new Error(`Output file must be .wgsl, .js, or .ts: ${options.output}`);
 		}
+
+		const sourceFiles = collectLinkedSources(importFiles);
+		if (sourceFiles.has(outputPath)) {
+			throw new Error(`Output file cannot be one of the import or included files: ${options.output}`);
+		}
+
 		format = formatFromExtension(outputExt);
 	}
 

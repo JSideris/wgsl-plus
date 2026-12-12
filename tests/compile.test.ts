@@ -66,6 +66,24 @@ describe('compile', () => {
 		expect(fs.readFileSync(outputPath, 'utf8')).toBe('existing');
 	});
 
+	test('rejects output that would overwrite a transitively included source file', () => {
+		const shared = path.join(tempDir, 'shared.wgsl');
+		const mid = path.join(tempDir, 'mid.wgsl');
+		const root = path.join(tempDir, 'root.wgsl');
+		const sharedOriginal = 'fn shared() -> u32 { return 7; }\n';
+
+		fs.writeFileSync(shared, sharedOriginal);
+		fs.writeFileSync(mid, '#include "shared.wgsl"\nfn mid() {}\n');
+		fs.writeFileSync(root, '#include "mid.wgsl"\nfn root() {}\n');
+
+		expect(() => compile({
+			input: root,
+			output: shared,
+		})).toThrow(/cannot be one of the (import|included)/i);
+
+		expect(fs.readFileSync(shared, 'utf8')).toBe(sharedOriginal);
+	});
+
 	test('preserves backslashes and template literal characters in JS and TS output', () => {
 		const source = '// C:\\users\\shaders \\n ` ${value}';
 		fs.writeFileSync(inputFile, source);
