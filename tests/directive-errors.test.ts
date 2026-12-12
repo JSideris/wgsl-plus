@@ -633,6 +633,51 @@ describe('PER-1828 directive and expression errors', () => {
 			expect(elapsed).toBeLessThan(100);
 		});
 
+		test('hex literal is not partially expanded by a matching macro', () => {
+			// `#define xFF 0` must not rewrite `0xFF` into `00`.
+			const source = [
+				'#define xFF 0',
+				'#if 0xFF',
+				'const ok: u32 = 1;',
+				'#else',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('const ok: u32 = 1;');
+			expect(result).not.toContain('const bad: u32 = 1;');
+		});
+
+		test('integer suffix is not expanded as a standalone macro', () => {
+			// Without a word boundary, `#define u 1` rewrites `0u` into `01` (true).
+			// With a boundary, `0u` is left intact and eval rejects the suffix.
+			const source = [
+				'#define u 1',
+				'#if 0u',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expect(() => advanced.preprocess(source)).toThrow(/Malformed preprocessor expression/i);
+		});
+
+		test('exponent marker inside a float literal is not expanded', () => {
+			// Without a word boundary, `#define e5 9` rewrites `1e5` into `19`.
+			const source = [
+				'#define e5 9',
+				'#if 1e5 == 100000',
+				'const ok: u32 = 1;',
+				'#else',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('const ok: u32 = 1;');
+			expect(result).not.toContain('const bad: u32 = 1;');
+		});
+
 		test('legitimate numeric alias chain still evaluates', () => {
 			const source = [
 				'#define X Y',

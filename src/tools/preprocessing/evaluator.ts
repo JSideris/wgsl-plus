@@ -112,7 +112,8 @@ function expandMacroValue(macro: Macro): string {
 /** Defense-in-depth cap on a fully expanded #if/#elif expression. */
 const MAX_EXPANDED_LENGTH = 65536;
 
-const IDENTIFIER_PATTERN = /[a-zA-Z_][a-zA-Z0-9_]*/g;
+// Word boundaries keep suffixes inside numeric literals (0xFF, 1u, 1e5) intact.
+const IDENTIFIER_PATTERN = /\b[a-zA-Z_][a-zA-Z0-9_]*\b/g;
 
 type ExpansionBudget = {
 	remaining: number;
