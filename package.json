@@ -2,12 +2,27 @@
   "name": "wgsl-plus",
   "version": "1.0.1",
   "description": "A WGSL preprocessor, prettifier, minifier, obfuscator, and compiler with C-style macros, conditional compilation, file linking, and multi-format output for WebGPU shaders.",
-  "main": "index.js",
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "require": "./dist/index.js",
+      "import": "./dist/index.js",
+      "default": "./dist/index.js"
+    }
+  },
   "bin": {
     "wgsl-plus": "./dist/cli.js"
   },
+  "files": [
+    "dist",
+    "LICENSE",
+    "readme.md"
+  ],
   "scripts": {
     "build": "tsc",
+    "prepublishOnly": "npm run build",
     "start": "node dist/cli.js",
     "test": "jest",
     "test:watch": "jest --watch",
