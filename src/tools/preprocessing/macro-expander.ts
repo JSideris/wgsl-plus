@@ -486,10 +486,14 @@ export function expandMacros(
 						regions,
 						marker,
 					);
-					result = newResult;
-					changed = true;
-					// Restart processing with newly expanded macros
-					break;
+					// Self-referential invocations (LONG(x) → LONG(x)) match but leave
+					// the text unchanged; only restart when the line actually changed
+					// so later macros still expand within the iteration budget.
+					if (newResult !== result) {
+						result = newResult;
+						changed = true;
+						break;
+					}
 				}
 			}
 		}

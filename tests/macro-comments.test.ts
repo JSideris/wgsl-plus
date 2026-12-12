@@ -87,6 +87,16 @@ describe('PER-1829 macros are not expanded inside comments', () => {
 			);
 		});
 
+		test('self-referential function-like macros do not block later expansions', () => {
+			defines.set('LONG', { value: 'LONG(x)', params: ['x'] });
+			defines.set('X', { value: '1' });
+
+			expect(expandMacros('LONG(2) + X', defines)).toBe('LONG(2) + 1');
+			expect(expandMacros('LONG(2) + ADD(1, 2)', defines)).toBe(
+				'LONG(2) + ((1) + (2))',
+			);
+		});
+
 		test('trailing / in expansion does not fuse with a following protected comment', () => {
 			defines.set('F', { value: 'x/', params: ['x'] });
 
