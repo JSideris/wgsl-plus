@@ -459,13 +459,10 @@ function collectReferencedSources(
 	visited.add(absolutePath);
 	referenced.add(absolutePath);
 
-	if (!fs.existsSync(absolutePath)) {
-		return;
-	}
-
 	// Non-files (e.g. directories) stay in `referenced` for overwrite protection
-	// but cannot be scanned for transitive includes. Unreadable *files* fail
-	// closed so a hidden `#include` cannot be overwritten silently.
+	// but cannot be scanned for transitive includes. Missing paths are skipped.
+	// Unreadable paths must fail closed: existsSync treats EACCES like absence,
+	// so use statSync and only treat ENOENT/ENOTDIR as "not found".
 	let content: string;
 	try {
 		const stats = fs.statSync(absolutePath);
@@ -475,7 +472,7 @@ function collectReferencedSources(
 		content = fs.readFileSync(absolutePath, 'utf-8');
 	} catch (error) {
 		const code = (error as NodeJS.ErrnoException)?.code;
-		if (code === 'EISDIR') {
+		if (code === 'ENOENT' || code === 'ENOTDIR' || code === 'EISDIR') {
 			return;
 		}
 		const reason = error instanceof Error ? error.message : String(error);
