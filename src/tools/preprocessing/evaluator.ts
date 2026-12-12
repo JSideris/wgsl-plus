@@ -27,12 +27,21 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 		return defines.has(name) ? "1" : "0";
 	});
 
+	if (/\bdefined\b/.test(expr)) {
+		throw new Error(`Malformed preprocessor expression: "${originalExpr.trim()}" (invalid defined operator)`);
+	}
+
 	// Resolve identifier == / != identifier with C-preprocessor-compatible token comparison
 	// so cases like RENDERER == VULKAN (RENDERER expands to VULKAN) become 1/0 before eval.
 	expr = expr.replace(
 		/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*(==|!=)\s*([a-zA-Z_][a-zA-Z0-9_]*)\b/g,
-		(_, left, op, right) => {
-			const equal = effectiveToken(left, defines) === effectiveToken(right, defines);
+		(match, left, op, right) => {
+			const leftToken = effectiveToken(left, defines);
+			const rightToken = effectiveToken(right, defines);
+			if (!/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(leftToken) || !/^[a-zA-Z_][a-zA-Z0-9_]*$/.test(rightToken)) {
+				return match;
+			}
+			const equal = leftToken === rightToken;
 			if (op === '==') {
 				return equal ? '1' : '0';
 			}

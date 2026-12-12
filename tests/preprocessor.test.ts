@@ -968,6 +968,19 @@ describe('Preprocessor Expression Evaluator', () => {
 			expect(evaluateExpression(versionExpr, defines)).toBe(false);
 		});
 
+		test('evaluates numeric macro comparisons with operator precedence', () => {
+			defines.set('COUNT', { value: '1 + 2' });
+			defines.set('EXPECTED', { value: '3' });
+			expect(evaluateExpression('COUNT == EXPECTED', defines)).toBe(true);
+			expect(evaluateExpression('COUNT * 2 == EXPECTED', defines)).toBe(false);
+		});
+
+		test('rejects malformed defined operators even in short-circuited expressions', () => {
+			for (const expr of ['defined()', '0 && defined()', '1 || defined(123)']) {
+				expect(() => evaluateExpression(expr, defines)).toThrow('Malformed preprocessor expression');
+			}
+		});
+
 		// New test cases for C preprocessor token comparison behavior
 		test('C preprocessor token comparison behavior', () => {
 			// Case 1: RENDERER == VULKAN where RENDERER='VULKAN' and VULKAN is undefined
@@ -1012,6 +1025,13 @@ describe('Conditional Processor', () => {
 
 	beforeEach(() => {
 		defines = new Map<string, Macro>();
+	});
+
+	test('ignores comment delimiters in quoted macro values while scanning directives', () => {
+		const lines = ['#if 0', '#define TEXT "/*"', '#endif', 'fn ok() {}'];
+		expect(processConditionals(lines, defines)).toEqual(['fn ok() {}']);
+		const quoted = ['#define TEXT "// /*"', '#if 0', '#endif', 'fn ok() {}'];
+		expect(processConditionals(quoted, new Map())).toEqual(['fn ok() {}']);
 	});
 
 	// Basic conditional directive processing

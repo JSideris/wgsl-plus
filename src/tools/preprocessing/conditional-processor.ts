@@ -42,6 +42,9 @@ function scanDirectiveLine(
 		}
 
 		if (line.startsWith('//', index)) {
+			if (directive !== null) {
+				directive = line.slice(line.indexOf('#'), index).trim();
+			}
 			break;
 		}
 
@@ -53,18 +56,23 @@ function scanDirectiveLine(
 		}
 
 		const ch = line[index];
+		if (ch === '"' || ch === "'") {
+			const quote = ch;
+			onlyWhitespace = false;
+			index += 1;
+			while (index < line.length && line[index] !== quote) {
+				index += line[index] === '\\' ? 2 : 1;
+			}
+			index += 1;
+			continue;
+		}
 		if (onlyWhitespace && /\s/.test(ch)) {
 			index += 1;
 			continue;
 		}
 
 		if (onlyWhitespace && ch === '#' && directive === null) {
-			let directiveLine = line.slice(index).trim();
-			const lineCommentIndex = directiveLine.indexOf('//');
-			if (lineCommentIndex >= 0) {
-				directiveLine = directiveLine.substring(0, lineCommentIndex).trim();
-			}
-			directive = directiveLine;
+			directive = line.slice(index).trim();
 			onlyWhitespace = false;
 			index += 1;
 			continue;
