@@ -217,12 +217,12 @@ describe('Macro Expander', () => {
 			const defines = new Map<string, Macro>();
 			defines.set('A', { value: '1' });
 
+			// `2A` is one token for word-boundary matching — do not expand A after a digit.
 			const line = 'A is defined and A + A = 2A';
-			const expected = '1 is defined and 1 + 1 = 21';
+			const expected = '1 is defined and 1 + 1 = 2A';
 
 			expect(expandMacros(line, defines)).toBe(expected);
 		});
-
 		test('macro expansion with whitespace in names', () => {
 			const defines = new Map<string, Macro>();
 			defines.set('MACRO_NAME', { value: 'expanded' });

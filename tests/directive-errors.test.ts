@@ -649,12 +649,42 @@ describe('PER-1828 directive and expression errors', () => {
 			expect(result).not.toContain('const bad: u32 = 1;');
 		});
 
+		test('aliased hex literal is not partially expanded when stored in a macro', () => {
+			// #define value expansion must keep `0xFF` intact, not rewrite via xFF.
+			const source = [
+				'#define xFF 0',
+				'#define HEX 0xFF',
+				'#if HEX',
+				'const ok: u32 = 1;',
+				'#else',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('const ok: u32 = 1;');
+			expect(result).not.toContain('const bad: u32 = 1;');
+		});
+
 		test('integer suffix is not expanded as a standalone macro', () => {
 			// Without a word boundary, `#define u 1` rewrites `0u` into `01` (true).
 			// With a boundary, `0u` is left intact and eval rejects the suffix.
 			const source = [
 				'#define u 1',
 				'#if 0u',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expect(() => advanced.preprocess(source)).toThrow(/Malformed preprocessor expression/i);
+		});
+
+		test('aliased integer suffix is not expanded when stored in a macro', () => {
+			// expandMacros must not rewrite `0u` into `01` while storing VALUE.
+			const source = [
+				'#define u 1',
+				'#define VALUE 0u',
+				'#if VALUE',
 				'const bad: u32 = 1;',
 				'#endif',
 			].join('\n');
