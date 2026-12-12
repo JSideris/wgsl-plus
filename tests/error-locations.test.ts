@@ -306,6 +306,32 @@ describe('PER-1827 error locations', () => {
 		test('existing unexpected-character substring still matches', () => {
 			expect(() => tokenizeWgsl('let x = 5; $')).toThrow('Unexpected character: $');
 		});
+
+		test('bare CR line breaks keep origin file/line aligned with tokenizer', () => {
+			// Tokenizer treats bare \r as a newline; origin splitting must match.
+			const helper = write('helper.wgsl', 'let a = 0;\rlet b = 0;\n$');
+			const root = write('root.wgsl', '#include "helper.wgsl"\n');
+			expectWgslPlusError(
+				() => compile({ input: root, minify: true }),
+				{
+					message: /Unexpected character: \$/,
+					file: helper,
+					line: 3,
+					column: 1,
+				},
+			);
+		});
+
+		test('standalone tokenize with bare CR reports the CR-aware line', () => {
+			expectWgslPlusError(
+				() => tokenizeWgsl('let a = 0;\rlet b = 0;\n$'),
+				{
+					message: /Unexpected character: \$/,
+					line: 3,
+					column: 1,
+				},
+			);
+		});
 	});
 
 	describe('WgslPlusError export', () => {

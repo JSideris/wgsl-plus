@@ -9,6 +9,14 @@ export type SourceOrigin = {
 };
 
 /**
+ * Split source into lines using the same newline rules as the tokenizer:
+ * `\r\n`, bare `\r`, and `\n` all count as line breaks.
+ */
+export function splitLines(code: string): string[] {
+	return code.split(/\r\n|\r|\n/);
+}
+
+/**
  * Convert a character offset in `code` to 1-based line and column.
  * Treats `\r\n`, `\n`, and bare `\r` as line breaks without double-counting CRLF.
  */
@@ -39,7 +47,7 @@ export function offsetToLineColumn(code: string, offset: number): { line: number
  * Build default per-line origins for a raw string (no file path).
  */
 export function originsForCode(code: string): SourceOrigin[] {
-	const lines = code.split('\n');
+	const lines = splitLines(code);
 	return lines.map((_, index) => ({ line: index + 1 }));
 }
 

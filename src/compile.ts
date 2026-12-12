@@ -6,7 +6,7 @@ import obfuscate from './tools/obfuscation/obfuscate';
 import { collectLinkedSources, linkWithOrigins } from './tools/link';
 import generateOutput from './tools/generate-output';
 import { preprocessWgslWithOrigins } from './tools/preprocessing/preprocess-wgsl';
-import { SourceOrigin } from './source-origin';
+import { SourceOrigin, splitLines } from './source-origin';
 
 export type ExportType = 'esm' | 'commonjs';
 export type OutputFormat = 'wgsl' | 'js' | 'ts';
@@ -42,7 +42,7 @@ function removeBindingDirectives(
 	code: string,
 	origins: SourceOrigin[],
 ): { code: string; origins: SourceOrigin[] } {
-	const lines = code.split('\n');
+	const lines = splitLines(code);
 	const filteredLines: string[] = [];
 	const filteredOrigins: SourceOrigin[] = [];
 

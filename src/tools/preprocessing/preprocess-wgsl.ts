@@ -1,6 +1,6 @@
 import { Macro } from './types';
 import { processConditionals } from './conditional-processor';
-import { SourceOrigin, originsForCode } from '../../source-origin';
+import { SourceOrigin, originsForCode, splitLines } from '../../source-origin';
 
 export type PreprocessResult = {
 	code: string;
@@ -21,8 +21,8 @@ export function preprocessWgslWithOrigins(
 	// Map to store defined macros
 	const defines: Map<string, Macro> = new Map();
 
-	// Split code into lines for preprocessing
-	const lines = code.split("\n");
+	// Split code into lines for preprocessing (same rules as the tokenizer)
+	const lines = splitLines(code);
 	const inputOrigins = origins ?? originsForCode(code);
 	const conditionalOrigins: SourceOrigin[] = [];
 

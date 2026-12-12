@@ -1,7 +1,7 @@
 import path from "path";
 import * as fs from 'fs';
 import { WgslPlusError } from '../error';
-import { SourceOrigin } from '../source-origin';
+import { SourceOrigin, splitLines } from '../source-origin';
 
 const INCLUDE_PATTERN = /^#include\s+"(.+)"\s*$/;
 
@@ -102,7 +102,7 @@ function walkLinkedFile(
 	visited.add(absolutePath);
 
 	const content = fs.readFileSync(absolutePath, 'utf-8');
-	const lines = content.split('\n');
+	const lines = splitLines(content);
 	let blockDepth = 0;
 
 	for (let lineIndex = 0; lineIndex < lines.length; lineIndex++) {
