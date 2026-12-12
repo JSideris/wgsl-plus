@@ -99,16 +99,156 @@ describe('PER-1830 include-once guard', () => {
 
 	test('inactive include does not suppress a later active include', () => {
 		write('common.wgsl', 'fn common() {}\n');
-		const main = write('main.wgsl', '#if 0\n#include "common.wgsl"\n#endif\n#include "common.wgsl"\nfn main() { common(); }\n');
+		const main = write(
+			'main.wgsl',
+			'#if 0\n#include "common.wgsl"\n#endif\n#include "common.wgsl"\nfn main() { common(); }\n',
+		);
+		const result = compile({ input: main });
+		expect(countOccurrences(result.code, 'fn common()')).toBe(1);
+		expect(result.code).toContain('fn main()');
+	});
+
+	test('active-first conditional include still emits the file only once', () => {
+		write('common.wgsl', 'fn common() {}\n');
+		const main = write(
+			'main.wgsl',
+			'#if 1\n#include "common.wgsl"\n#endif\n#include "common.wgsl"\nfn main() { common(); }\n',
+		);
+		const result = compile({ input: main });
+		expect(countOccurrences(result.code, 'fn common()')).toBe(1);
+		expect(result.code).toContain('fn main()');
+	});
+
+	test.each([0, 1])(
+		'mutually exclusive includes emit the active copy (condition %i)',
+		(condition) => {
+			write('common.wgsl', 'fn common() {}\n');
+			const main = write(
+				'main.wgsl',
+				`#if ${condition}\n#include "common.wgsl"\n#else\n#include "common.wgsl"\n#endif\nfn main() {}\n`,
+			);
+			const result = compile({ input: main });
+			expect(countOccurrences(result.code, 'fn common()')).toBe(1);
+			expect(result.code).toContain('fn main()');
+		},
+	);
+
+	test.each([true, false])(
+		'mutually exclusive #ifdef USE_A includes emit common once (defined=%s)',
+		(defined) => {
+			write('common.wgsl', 'fn common() {}\n');
+			const lines = defined ? ['#define USE_A'] : [];
+			lines.push(
+				'#ifdef USE_A',
+				'#include "common.wgsl"',
+				'#else',
+				'#include "common.wgsl"',
+				'#endif',
+				'fn main() {}',
+				'',
+			);
+			const main = write('main.wgsl', lines.join('\n'));
+			const result = compile({ input: main });
+			expect(countOccurrences(result.code, 'fn common()')).toBe(1);
+		},
+	);
+
+	test.each([true, false])(
+		'mutually exclusive #ifndef / #elif includes emit common once (defined=%s)',
+		(defined) => {
+			write('common.wgsl', 'fn common() {}\n');
+			const lines = defined ? ['#define FEATURE 1'] : ['#define FEATURE 0'];
+			lines.push(
+				'#ifndef FEATURE',
+				'#include "common.wgsl"',
+				'#elif FEATURE',
+				'#include "common.wgsl"',
+				'#else',
+				'#include "common.wgsl"',
+				'#endif',
+				'fn main() {}',
+				'',
+			);
+			const main = write('main.wgsl', lines.join('\n'));
+			const result = compile({ input: main });
+			expect(countOccurrences(result.code, 'fn common()')).toBe(1);
+		},
+	);
+
+	test('nested conditionals with inactive outer branch still allow a later include', () => {
+		write('common.wgsl', 'fn common() {}\n');
+		const main = write(
+			'main.wgsl',
+			[
+				'#if 0',
+				'#if 1',
+				'#include "common.wgsl"',
+				'#endif',
+				'#endif',
+				'#include "common.wgsl"',
+				'fn main() {}',
+				'',
+			].join('\n'),
+		);
 		const result = compile({ input: main });
 		expect(countOccurrences(result.code, 'fn common()')).toBe(1);
 	});
 
-	test.each([0, 1])('mutually exclusive includes emit the active copy (condition %i)', (condition) => {
+	test('define inside an included file can enable a later conditional include', () => {
+		write('defs.wgsl', '#define NEED_COMMON\n');
 		write('common.wgsl', 'fn common() {}\n');
-		const main = write('main.wgsl', `#if ${condition}\n#include "common.wgsl"\n#else\n#include "common.wgsl"\n#endif\n#include "common.wgsl"\n`);
+		const main = write(
+			'main.wgsl',
+			[
+				'#include "defs.wgsl"',
+				'#ifdef NEED_COMMON',
+				'#include "common.wgsl"',
+				'#endif',
+				'fn main() {}',
+				'',
+			].join('\n'),
+		);
 		const result = compile({ input: main });
 		expect(countOccurrences(result.code, 'fn common()')).toBe(1);
+	});
+
+	test('deep double-include chain under #if 1 stays linear (no exponential expansion)', () => {
+		const depth = 21;
+		write(`f${depth}.wgsl`, 'fn leaf() {}\n');
+		for (let i = depth - 1; i >= 0; i--) {
+			write(
+				`f${i}.wgsl`,
+				`#include "f${i + 1}.wgsl"\n#include "f${i + 1}.wgsl"\nfn f${i}() {}\n`,
+			);
+		}
+		const root = write('root.wgsl', '#if 1\n#include "f0.wgsl"\n#endif\nfn root() {}\n');
+
+		const started = Date.now();
+		const result = compile({ input: root });
+		const elapsedMs = Date.now() - started;
+
+		expect(elapsedMs).toBeLessThan(5000);
+		expect(countOccurrences(result.code, 'fn leaf()')).toBe(1);
+		expect(countOccurrences(result.code, 'fn f0()')).toBe(1);
+		expect(countOccurrences(result.code, 'fn root()')).toBe(1);
+		// Output size must stay O(depth), not O(2^depth).
+		expect(result.code.length).toBeLessThan(50_000);
+	});
+
+	test('link skips inactive includes without dropping a later active include', () => {
+		write('common.wgsl', 'fn common() {}\n');
+		const main = write(
+			'main.wgsl',
+			'#if 0\n#include "common.wgsl"\n#endif\n#include "common.wgsl"\nfn main() {}\n',
+		);
+
+		const linked = advanced.link([main]);
+
+		expect(countOccurrences(linked, 'fn common()')).toBe(1);
+		expect(linked).toContain('#if 0');
+		expect(linked).toContain('#endif');
+		expect(linked).toContain('fn main()');
+		expect(linked).not.toContain('#include');
 	});
 
 	test('relative path variants resolve to the same canonical file', () => {
