@@ -69,13 +69,48 @@ describe('PER-1829 macros are not expanded inside comments', () => {
 			expect(expandMacros('let x = a/STAR(2);', defines)).toBe('let x = a/ *2;');
 			expect(expandMacros('let x = a/STAR/* note */(2);', defines)).toBe(
 				'let x = a/ /* note */*2;',
-			);
+			); // space before comment; `*/` then `*2` needs no extra space
 
 			// `*` + expansion starting with `/` must not become `*/`
 			expect(expandMacros('let x = a*SLASH(2);', defines)).toBe('let x = a* /2;');
 
 			// Trailing `*` glued to a following `/` would look like a comment closer
 			expect(expandMacros('let x = ENDSTAR(2)/b;', defines)).toBe('let x = 2* /b;');
+		});
+
+		test('trailing / in expansion does not fuse with a following protected comment', () => {
+			defines.set('F', { value: 'x/', params: ['x'] });
+
+			// Placeholder hides the leading `/` of `/*` from a naive `#` check.
+			expect(expandMacros('F(a)/* note */b', defines)).toBe('a/ /* note */b');
+			expect(expandMacros('F(a)/* note */b', defines)).not.toMatch(/a\/\//);
+
+			// Same hazard with a line comment placeholder.
+			expect(expandMacros('F(a)// note', defines)).toBe('a/ // note');
+			expect(expandMacros('F(a)// note', defines)).not.toMatch(/a\/\/\//);
+		});
+
+		test('object-like trailing / does not fuse with a following protected comment', () => {
+			defines.set('SLASH', { value: 'a/' });
+			expect(expandMacros('SLASH/* note */b', defines)).toBe('a/ /* note */b');
+			expect(expandMacros('SLASH/* note */b', defines)).not.toMatch(/a\/\//);
+			expect(expandMacros('SLASH// note', defines)).toBe('a/ // note');
+		});
+
+		test('leading protected comments stay safe before expansions starting with / or *', () => {
+			defines.set('DIV', { value: '/x', params: ['x'] });
+			defines.set('STAR', { value: '*x', params: ['x'] });
+			defines.set('OBJDIV', { value: '/1' });
+
+			// `*/` then `/` or `*` is fine as separate tokens after the comment closes.
+			expect(expandMacros('/* note */DIV(a)', defines)).toBe('/* note *//a');
+			expect(expandMacros('/* note */STAR(a)', defines)).toBe('/* note */*a');
+			expect(expandMacros('/* note */OBJDIV', defines)).toBe('/* note *//1');
+
+			// But a raw `/` before a leading comment must not become `//` when
+			// an expansion is placed after that comment via other macros on the line.
+			defines.set('F', { value: 'x/', params: ['x'] });
+			expect(expandMacros('F(a)/* c */DIV(b)', defines)).toBe('a/ /* c *//b');
 		});
 
 		test('object-like macros in whole-line // comments stay verbatim', () => {

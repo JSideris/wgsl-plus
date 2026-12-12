@@ -13,6 +13,12 @@ type ProtectedScan = {
 	blockDepth: number;
 };
 
+type PlaceholderMatch = {
+	start: number;
+	end: number;
+	regionIndex: number;
+};
+
 /**
  * Shield string literals and comments so macro substitution cannot touch them.
  * WGSL block comments nest; `//` consumes through end of line.
@@ -106,50 +112,185 @@ function protectNonCodeRegions(
 	return { text, regions, blockDepth };
 }
 
+/** Match `marker + digits + marker` starting at `index`, or null. */
+function matchPlaceholderAt(
+	text: string,
+	index: number,
+	marker: string,
+): PlaceholderMatch | null {
+	if (!text.startsWith(marker, index)) {
+		return null;
+	}
+	let cursor = index + marker.length;
+	if (cursor >= text.length || text[cursor] < '0' || text[cursor] > '9') {
+		return null;
+	}
+	let regionIndex = 0;
+	while (cursor < text.length && text[cursor] >= '0' && text[cursor] <= '9') {
+		regionIndex = regionIndex * 10 + (text.charCodeAt(cursor) - 48);
+		cursor += 1;
+	}
+	if (!text.startsWith(marker, cursor)) {
+		return null;
+	}
+	return {
+		start: index,
+		end: cursor + marker.length,
+		regionIndex,
+	};
+}
+
+/** Match a placeholder that ends exactly at `end`, or null. */
+function matchPlaceholderEndingAt(
+	text: string,
+	end: number,
+	marker: string,
+): PlaceholderMatch | null {
+	if (end < marker.length * 2 + 1) {
+		return null;
+	}
+	if (!text.endsWith(marker, end)) {
+		return null;
+	}
+	let digitEnd = end - marker.length;
+	let digitStart = digitEnd;
+	while (digitStart > 0 && text[digitStart - 1] >= '0' && text[digitStart - 1] <= '9') {
+		digitStart -= 1;
+	}
+	if (digitStart === digitEnd || digitStart < marker.length) {
+		return null;
+	}
+	if (!text.startsWith(marker, digitStart - marker.length)) {
+		return null;
+	}
+	const regionIndex = Number(text.slice(digitStart, digitEnd));
+	if (!Number.isFinite(regionIndex)) {
+		return null;
+	}
+	return {
+		start: digitStart - marker.length,
+		end,
+		regionIndex,
+	};
+}
+
+/**
+ * Effective first character of `text`, resolving leading placeholders to their
+ * underlying protected region text (skipping empty regions).
+ */
+function effectiveFirstChar(
+	text: string,
+	regions: string[],
+	marker: string,
+): string | null {
+	let index = 0;
+	while (index < text.length) {
+		const placeholder = matchPlaceholderAt(text, index, marker);
+		if (placeholder) {
+			const region = regions[placeholder.regionIndex] ?? '';
+			if (region.length > 0) {
+				return region[0];
+			}
+			index = placeholder.end;
+			continue;
+		}
+		return text[index];
+	}
+	return null;
+}
+
+/**
+ * Up to `maxLen` effective trailing characters of `text`, resolving placeholders
+ * to their underlying protected region text (skipping empty regions).
+ */
+function effectiveSuffix(
+	text: string,
+	regions: string[],
+	marker: string,
+	maxLen: number,
+): string {
+	let end = text.length;
+	let suffix = '';
+	while (end > 0 && suffix.length < maxLen) {
+		const placeholder = matchPlaceholderEndingAt(text, end, marker);
+		if (placeholder) {
+			const region = regions[placeholder.regionIndex] ?? '';
+			if (region.length > 0) {
+				const need = maxLen - suffix.length;
+				suffix = region.slice(-need) + suffix;
+			}
+			end = placeholder.start;
+			continue;
+		}
+		suffix = text[end - 1] + suffix;
+		end -= 1;
+	}
+	return suffix;
+}
+
 /**
  * True when concatenating `left` + `right` would form a comment token
- * (line comment, block-comment open, or block-comment close).
+ * (line comment, block open, or block close), resolving placeholders first.
+ *
+ * A slash after a block-comment closer is safe: the closer ends the comment and
+ * the following slash begins ordinary code (e.g. division).
  */
-function wouldFormCommentToken(left: string, right: string): boolean {
-	if (!left || !right) {
+function wouldFormCommentToken(
+	left: string,
+	right: string,
+	regions: string[],
+	marker: string,
+): boolean {
+	const b = effectiveFirstChar(right, regions, marker);
+	if (!b) {
 		return false;
 	}
-	const a = left[left.length - 1];
-	const b = right[0];
-	return (a === '/' && (b === '/' || b === '*')) || (a === '*' && b === '/');
+	const leftTail = effectiveSuffix(left, regions, marker, 2);
+	if (!leftTail) {
+		return false;
+	}
+	const a = leftTail[leftTail.length - 1];
+
+	if (a === '/' && (b === '/' || b === '*')) {
+		// A slash that closes a block comment (`*` + `/`) is already paired, so
+		// the next `/` or `*` begins ordinary code. A bare `/` would form `//`/`/*`.
+		return leftTail.length < 2 || leftTail[leftTail.length - 2] !== '*';
+	}
+	if (a === '*' && b === '/') {
+		return true;
+	}
+	return false;
+}
+
+/** Concatenate with a separating space when a comment token would otherwise form. */
+function joinAvoidingCommentTokens(
+	left: string,
+	right: string,
+	regions: string[],
+	marker: string,
+): string {
+	if (!left || !right) {
+		return left + right;
+	}
+	if (wouldFormCommentToken(left, right, regions, marker)) {
+		return `${left} ${right}`;
+	}
+	return left + right;
 }
 
 /**
  * Splice preserved block-comment markers and a macro expansion after `prefix`
  * without ever turning `/` + `/*` into `//` (or forming `/*` / comment-closers).
- *
- * Markers are opaque (`###N###`), so spacing before comments is based on the
- * fact that preserved invocation-gap markers always restore to block comments
- * starting with `/`. Spacing before the expansion uses the expansion text.
  */
 function spliceInvocationExpansion(
 	prefix: string,
 	preservedCommentMarkers: string,
 	expansion: string,
+	regions: string[],
+	marker: string,
 ): string {
-	let out = prefix;
-
-	if (preservedCommentMarkers) {
-		// Restored markers begin with `/*` (a `/`), so guard `/`+`/` and `*`+`/`.
-		if (out.endsWith('/') || out.endsWith('*')) {
-			out += ' ';
-		}
-		out += preservedCommentMarkers;
-		// A restored block comment ends with `/` from `*/`, which is safe before
-		// whatever the expansion starts with (`*//`, `*/*`, `*/(` …).
-		out += expansion;
-		return out;
-	}
-
-	if (wouldFormCommentToken(out, expansion)) {
-		out += ' ';
-	}
-	out += expansion;
+	let out = joinAvoidingCommentTokens(prefix, preservedCommentMarkers, regions, marker);
+	out = joinAvoidingCommentTokens(out, expansion, regions, marker);
 	return out;
 }
 
@@ -216,13 +357,40 @@ export function expandMacros(
 				// covers single-letter macros so suffixes inside numeric literals
 				// like 0u / 0xFF / 1e5 / 2A are never partially rewritten.
 				const regex = new RegExp(`\\b${name}\\b`, "g");
-				const newResult = result.replace(regex, () => {
-					changed = true;
-					return macro.value;
-				});
-				if (newResult !== result) {
+				let match;
+				let lastIndex = 0;
+				let newResult = '';
+				let objectMacroChanged = false;
+
+				while ((match = regex.exec(result)) !== null) {
+					const prefix = result.substring(lastIndex, match.index);
+					newResult = joinAvoidingCommentTokens(
+						joinAvoidingCommentTokens(newResult, prefix, regions, marker),
+						macro.value,
+						regions,
+						marker,
+					);
+					lastIndex = match.index + match[0].length;
+					objectMacroChanged = true;
+
+					// Guard expansion|following-placeholder (e.g. `a/` + `/* note */`).
+					if (
+						lastIndex < result.length &&
+						wouldFormCommentToken(newResult, result.substring(lastIndex), regions, marker)
+					) {
+						newResult += ' ';
+					}
+				}
+
+				if (objectMacroChanged) {
+					newResult = joinAvoidingCommentTokens(
+						newResult,
+						result.substring(lastIndex),
+						regions,
+						marker,
+					);
 					result = newResult;
-					// Restart processing with newly expanded macros
+					changed = true;
 					break;
 				}
 			} else {
@@ -282,13 +450,23 @@ export function expandMacros(
 					// but never let `/`+`/*` (or similar) fuse into a comment token.
 					const prefix = result.substring(lastIndex, startIndex);
 					const preservedComments = (match[1].match(new RegExp(`${marker}\\d+${marker}`, 'g')) || []).join('');
-					newResult += spliceInvocationExpansion(prefix, preservedComments, expansion);
+					newResult += spliceInvocationExpansion(
+						prefix,
+						preservedComments,
+						expansion,
+						regions,
+						marker,
+					);
 					lastIndex = i;
 					functionMacroChanged = true;
 
 					// Prevent a trailing `/` or `*` in the expansion from fusing with the
-					// next source character (e.g. `2*` + `/b` looking like a comment closer).
-					if (lastIndex < result.length && wouldFormCommentToken(newResult, result[lastIndex])) {
+					// next source character — including when that character is hidden
+					// behind a protected-region placeholder (e.g. `a/` + `/* note */`).
+					if (
+						lastIndex < result.length &&
+						wouldFormCommentToken(newResult, result.substring(lastIndex), regions, marker)
+					) {
 						newResult += ' ';
 					}
 
@@ -297,7 +475,12 @@ export function expandMacros(
 				}
 
 				if (functionMacroChanged) {
-					newResult += result.substring(lastIndex);
+					newResult = joinAvoidingCommentTokens(
+						newResult,
+						result.substring(lastIndex),
+						regions,
+						marker,
+					);
 					result = newResult;
 					changed = true;
 					// Restart processing with newly expanded macros
