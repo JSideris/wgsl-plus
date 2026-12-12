@@ -1,58 +1,49 @@
 import { Macro } from './types';
 
+function effectiveToken(name: string, defines: Map<string, Macro>): string {
+	const macro = defines.get(name);
+	if (macro && !macro.params) {
+		// Empty macros behave like 0 in comparisons; otherwise use the expansion text.
+		return macro.value || '0';
+	}
+	// Undefined identifiers (and function-like macros without args) keep their spelling
+	// so `RENDERER == VULKAN` can compare the expanded token to the name VULKAN.
+	return name;
+}
+
 /**
  * Evaluates a preprocessor conditional expression (whether conditions are true or false).
+ * Throws on empty or malformed expressions instead of silently returning false.
  */
 export function evaluateExpression(expr: string, defines: Map<string, Macro>): boolean {
+	const originalExpr = expr;
+
+	if (!expr.trim()) {
+		throw new Error(`Malformed preprocessor expression: empty condition`);
+	}
+
 	// Replace defined() operator
 	expr = expr.replace(/defined\s*\(\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*\)/g, (_, name) => {
 		return defines.has(name) ? "1" : "0";
 	});
 
-	// Special case for common pattern: RENDERER == VULKAN where RENDERER="VULKAN" and VULKAN is undefined
-	// First, collect all macros that expand to identifiers
-	const macroValueToName = new Map<string, string>();
-	for (const [name, macro] of defines.entries()) {
-		if (!macro.params && macro.value && /^[a-zA-Z_][a-zA-Z0-9_]*$/.test(macro.value)) {
-			macroValueToName.set(macro.value, name);
-		}
-	}
-
-	// Detect and handle equality comparisons in a C preprocessor compatible way
-	const equalityRegex = /\b([a-zA-Z_][a-zA-Z0-9_]*)\s*==\s*([a-zA-Z_][a-zA-Z0-9_]*)\b/g;
-	let match;
-	while ((match = equalityRegex.exec(expr)) !== null) {
-		const [fullMatch, left, right] = match;
-		
-		const leftMacro = defines.get(left);
-		const rightMacro = defines.get(right);
-		
-		// Case 1: Left is a defined macro with value equal to right (which is undefined)
-		if (leftMacro && !leftMacro.params && leftMacro.value === right && !rightMacro) {
-			expr = expr.replace(fullMatch, "1");
-			continue;
-		}
-		
-		// Case 2: Right is a defined macro with value equal to left (which is undefined)
-		if (rightMacro && !rightMacro.params && rightMacro.value === left && !leftMacro) {
-			expr = expr.replace(fullMatch, "1");
-			continue;
-		}
-		
-		// Case 3: Both are defined macros
-		if (leftMacro && rightMacro && !leftMacro.params && !rightMacro.params) {
-			// If both macros expand to the same value, it's true
-			if (leftMacro.value === rightMacro.value) {
-				expr = expr.replace(fullMatch, "1");
-				continue;
+	// Resolve identifier == / != identifier with C-preprocessor-compatible token comparison
+	// so cases like RENDERER == VULKAN (RENDERER expands to VULKAN) become 1/0 before eval.
+	expr = expr.replace(
+		/\b([a-zA-Z_][a-zA-Z0-9_]*)\s*(==|!=)\s*([a-zA-Z_][a-zA-Z0-9_]*)\b/g,
+		(_, left, op, right) => {
+			const equal = effectiveToken(left, defines) === effectiveToken(right, defines);
+			if (op === '==') {
+				return equal ? '1' : '0';
 			}
-		}
-	}
+			return equal ? '0' : '1';
+		},
+	);
 
 	// Replace undefined identifiers and function-like macros with 0
 	expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (match, identifier) => {
 		const macro = defines.get(identifier);
-		
+
 		if (macro && !macro.params) {
 			// For defined macros, use their value
 			return macro.value || "0";
@@ -61,6 +52,9 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 			return "0";
 		}
 	});
+
+	// Macro expansions may introduce new identifiers; treat any leftovers as 0
+	expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, '0');
 
 	// Process the expression to convert C-style operators to JavaScript
 	expr = expr.replace(/(\s*)(!=|==|&&|\|\||!)(\s*)/g, (match, before, op, after) => {
@@ -79,13 +73,14 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 		const val = parseInt(expr.trim(), 10);
 		return val !== 0;
 	}
-	
+
 	try {
 		// Evaluate the expression directly
 		return eval(expr) ? true : false;
 	} catch (e) {
-		// Log the error for debugging
-		console.error(`Evaluation error for expression: "${expr}". ${e.message}`);
-		return false; // Default to false on error
+		const detail = e instanceof Error ? e.message : String(e);
+		throw new Error(
+			`Malformed preprocessor expression: "${originalExpr.trim()}" (${detail})`,
+		);
 	}
 }

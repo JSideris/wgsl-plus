@@ -881,8 +881,8 @@ describe('Preprocessor Expression Evaluator', () => {
 	// Edge cases
 	describe('Edge cases', () => {
 		test('empty expression handling', () => {
-			expect(evaluateExpression('', defines)).toBe(false);
-			expect(evaluateExpression(' ', defines)).toBe(false);
+			expect(() => evaluateExpression('', defines)).toThrow();
+			expect(() => evaluateExpression(' ', defines)).toThrow();
 		});
 
 		test('evaluating empty macros', () => {
@@ -906,15 +906,15 @@ describe('Preprocessor Expression Evaluator', () => {
 		});
 
 		test('handling of invalid expressions', () => {
-			// The evaluator should return false for invalid expressions rather than throwing
-			expect(evaluateExpression('VERSION ==', defines)).toBe(false);
-			expect(evaluateExpression('&&', defines)).toBe(false);
-			expect(evaluateExpression('(VERSION', defines)).toBe(false);
+			// PER-1828: malformed expressions must throw instead of silently returning false
+			expect(() => evaluateExpression('VERSION ==', defines)).toThrow();
+			expect(() => evaluateExpression('&&', defines)).toThrow();
+			expect(() => evaluateExpression('(VERSION', defines)).toThrow();
 
 			// Test more complex invalid expressions
-			expect(evaluateExpression('VERSION == && PLATFORM', defines)).toBe(false);
-			expect(evaluateExpression('(VERSION > 2', defines)).toBe(false);
-			expect(evaluateExpression('VERSION > < 2', defines)).toBe(false);
+			expect(() => evaluateExpression('VERSION == && PLATFORM', defines)).toThrow();
+			expect(() => evaluateExpression('(VERSION > 2', defines)).toThrow();
+			expect(() => evaluateExpression('VERSION > < 2', defines)).toThrow();
 		});
 	});
 

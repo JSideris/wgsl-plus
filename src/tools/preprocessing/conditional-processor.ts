@@ -9,6 +9,83 @@ type ConditionalFrame = ConditionalState & {
 };
 
 /**
+ * Scan a line for nested block-comment depth and a line-leading `#` directive
+ * outside comments. WGSL block comments nest.
+ */
+function scanDirectiveLine(
+	line: string,
+	blockDepth: number,
+): { depth: number; directive: string | null } {
+	let depth = blockDepth;
+	let index = 0;
+	// A line that begins inside a block comment already has non-directive content
+	// in the logical shader stream, so `#...` later on the same line after `*/`
+	// is not a line-leading preprocessor directive.
+	let onlyWhitespace = blockDepth === 0;
+	let directive: string | null = null;
+
+	while (index < line.length) {
+		if (depth > 0) {
+			if (line.startsWith('/*', index)) {
+				depth += 1;
+				index += 2;
+				continue;
+			}
+			if (line.startsWith('*/', index)) {
+				depth -= 1;
+				onlyWhitespace = false;
+				index += 2;
+				continue;
+			}
+			index += 1;
+			continue;
+		}
+
+		if (line.startsWith('//', index)) {
+			break;
+		}
+
+		if (line.startsWith('/*', index)) {
+			depth = 1;
+			onlyWhitespace = false;
+			index += 2;
+			continue;
+		}
+
+		const ch = line[index];
+		if (onlyWhitespace && /\s/.test(ch)) {
+			index += 1;
+			continue;
+		}
+
+		if (onlyWhitespace && ch === '#' && directive === null) {
+			let directiveLine = line.slice(index).trim();
+			const lineCommentIndex = directiveLine.indexOf('//');
+			if (lineCommentIndex >= 0) {
+				directiveLine = directiveLine.substring(0, lineCommentIndex).trim();
+			}
+			directive = directiveLine;
+			onlyWhitespace = false;
+			index += 1;
+			continue;
+		}
+
+		onlyWhitespace = false;
+		index += 1;
+	}
+
+	return { depth, directive };
+}
+
+function directiveName(directiveLine: string): string {
+	const match = directiveLine.match(/^#([a-zA-Z_][a-zA-Z0-9_]*)?/);
+	if (!match) {
+		return '#';
+	}
+	return match[1] !== undefined ? `#${match[1]}` : '#';
+}
+
+/**
  * Processes a WGSL file for conditional compilation directives.
  *
  * When `origins` / `outOrigins` are provided, kept lines push matching origins
@@ -25,6 +102,8 @@ export function processConditionals(
 
 	// Result lines
 	const resultLines: string[] = [];
+
+	let blockDepth = 0;
 
 	const originAt = (index: number): SourceOrigin =>
 		origins?.[index] ?? { line: index + 1 };
@@ -49,6 +128,29 @@ export function processConditionals(
 		}
 	};
 
+	const evaluateAt = (expr: string, index: number): boolean => {
+		try {
+			return evaluateExpression(expr, defines);
+		} catch (error) {
+			const message = error instanceof Error ? error.message : String(error);
+			return throwAt(index, message);
+		}
+	};
+
+	const requireMacroName = (
+		directiveLine: string,
+		kind: string,
+		index: number,
+	): string => {
+		const match = directiveLine.match(
+			new RegExp(`^#${kind}\\s+([a-zA-Z_][a-zA-Z0-9_]*)\\s*$`),
+		);
+		if (!match) {
+			return throwAt(index, `Invalid or missing macro name in #${kind}`);
+		}
+		return match[1];
+	};
+
 	/**
 	 * Checks if we're currently including code based on conditional stack
 	 */
@@ -64,26 +166,24 @@ export function processConditionals(
 	// Process each line
 	for (let i = 0; i < lines.length; i++) {
 		const line = lines[i];
-		const trimmedLine = line.trim();
+		const { depth, directive } = scanDirectiveLine(line, blockDepth);
+		blockDepth = depth;
 
-		// Check for preprocessor directives
-		if (trimmedLine.startsWith("#")) {
-			// Remove comments from the line before processing
-			let directiveLine = trimmedLine;
-			const commentIndex = directiveLine.indexOf("//");
-			if (commentIndex >= 0) {
-				directiveLine = directiveLine.substring(0, commentIndex).trim();
-			}
+		if (directive !== null) {
+			const directiveLine = directive;
 
 			// Use regex to match directives with any whitespace pattern
-			const defineMatch = directiveLine.match(/^#define\s+/);
-			const undefMatch = directiveLine.match(/^#undef\s+/);
-			const ifMatch = directiveLine.match(/^#if\s+/);
-			const ifdefMatch = directiveLine.match(/^#ifdef\s+/);
-			const ifndefMatch = directiveLine.match(/^#ifndef\s+/);
-			const elifMatch = directiveLine.match(/^#elif\s+/);
+			const defineMatch = directiveLine.match(/^#define(?:\s+|$)/);
+			const undefMatch = directiveLine.match(/^#undef(?:\s+|$)/);
+			const ifdefMatch = directiveLine.match(/^#ifdef(?:\s+|$)/);
+			const ifndefMatch = directiveLine.match(/^#ifndef(?:\s+|$)/);
+			const ifMatch = directiveLine.match(/^#if(?:\s+|$)/);
+			const elifMatch = directiveLine.match(/^#elif(?:\s+|$)/);
 			const elseMatch = directiveLine.match(/^#else(?:\s|$)/);
 			const endifMatch = directiveLine.match(/^#endif(?:\s|$)/);
+			const includeMatch = directiveLine.match(/^#include(?:\s|$)/);
+			const bindingMatch = directiveLine.match(/^#binding(?:\s|$)/);
+			const entrypointMatch = directiveLine.match(/^#entrypoint(?:\s|$)/);
 
 			// #define directive
 			if (defineMatch) {
@@ -103,17 +203,17 @@ export function processConditionals(
 					} else {
 						// Simple macro - extract the name first
 						const macroNameMatch = directiveLine.match(/^#define\s+([a-zA-Z_][a-zA-Z0-9_]*)/);
-						if (macroNameMatch) {
-							const [, name] = macroNameMatch;
-							// Extract the value (everything after the name)
-							const valueStartIndex = directiveLine.indexOf(name) + name.length;
-							let value = directiveLine.substring(valueStartIndex).trim();
-
-							// For simple macros, expand any referenced macros in the value
-							const expandedValue = value ? expandAt(value, new Map(defines), i) : "";
-
-							defines.set(name, { value: expandedValue });
+						if (!macroNameMatch) {
+							throwAt(i, 'Invalid or missing macro name in #define');
 						}
+						const [, name] = macroNameMatch;
+						const valueStartIndex = directiveLine.indexOf(name) + name.length;
+						const value = directiveLine.substring(valueStartIndex).trim();
+
+						// For simple macros, expand any referenced macros in the value
+						const expandedValue = value ? expandAt(value, new Map(defines), i) : "";
+
+						defines.set(name, { value: expandedValue });
 					}
 				}
 				continue;
@@ -122,32 +222,17 @@ export function processConditionals(
 			// #undef directive
 			if (undefMatch) {
 				if (isCurrentlyIncluding()) {
-					const undefNameMatch = directiveLine.match(/^#undef\s+([a-zA-Z_][a-zA-Z0-9_]*)$/);
-					if (undefNameMatch) {
-						const [, name] = undefNameMatch;
-						defines.delete(name);
-					}
+					const name = requireMacroName(directiveLine, 'undef', i);
+					defines.delete(name);
 				}
 				continue;
 			}
 
-			// #if directive
-			if (ifMatch) {
-				const expr = directiveLine.substring(ifMatch[0].length).trim();
-				const result = isCurrentlyIncluding() ? evaluateExpression(expr, defines) : false;
-				conditionalStack.push({
-					including: result,
-					hasBeenTrue: result,
-					hasElse: false,
-					origin: originAt(i),
-				});
-				continue;
-			}
-
-			// #ifdef directive
+			// #ifdef directive (must be checked before #if)
 			if (ifdefMatch) {
-				const name = directiveLine.substring(ifdefMatch[0].length).trim();
-				const result = isCurrentlyIncluding() ? defines.has(name) : false;
+				const result = isCurrentlyIncluding()
+					? defines.has(requireMacroName(directiveLine, 'ifdef', i))
+					: false;
 				conditionalStack.push({
 					including: result,
 					hasBeenTrue: result,
@@ -159,8 +244,24 @@ export function processConditionals(
 
 			// #ifndef directive
 			if (ifndefMatch) {
-				const name = directiveLine.substring(ifndefMatch[0].length).trim();
-				const result = isCurrentlyIncluding() ? !defines.has(name) : false;
+				let result = false;
+				if (isCurrentlyIncluding()) {
+					const name = requireMacroName(directiveLine, 'ifndef', i);
+					result = !defines.has(name);
+				}
+				conditionalStack.push({
+					including: result,
+					hasBeenTrue: result,
+					hasElse: false,
+					origin: originAt(i),
+				});
+				continue;
+			}
+
+			// #if directive
+			if (ifMatch) {
+				const expr = directiveLine.replace(/^#if\s*/, '').trim();
+				const result = isCurrentlyIncluding() ? evaluateAt(expr, i) : false;
 				conditionalStack.push({
 					including: result,
 					hasBeenTrue: result,
@@ -185,13 +286,13 @@ export function processConditionals(
 
 				// Only evaluate this branch if no previous branch in this if-chain has been true
 				if (!currentState.hasBeenTrue) {
-					const expr = directiveLine.substring(elifMatch[0].length).trim();
+					const expr = directiveLine.replace(/^#elif\s*/, '').trim();
 					const parentIncluding = conditionalStack.length > 1 ?
 						conditionalStack[conditionalStack.length - 2].including : true;
 
 					// Only evaluate if parent conditions allow this code to be included
 					if (parentIncluding) {
-						const result = evaluateExpression(expr, defines);
+						const result = evaluateAt(expr, i);
 						currentState.including = result;
 						if (result) {
 							currentState.hasBeenTrue = true;
@@ -244,9 +345,25 @@ export function processConditionals(
 				continue;
 			}
 
-			// Custom directives (#binding, #entrypoint) or #import are passed through if we're including
+			// Leftover / malformed #include must not leak into WGSL
+			if (includeMatch) {
+				if (isCurrentlyIncluding()) {
+					throwAt(i, `Unexpected #include directive (includes must be resolved during linking)`);
+				}
+				continue;
+			}
+
+			// Custom directives preserved for later pipeline stages
+			if (bindingMatch || entrypointMatch) {
+				if (isCurrentlyIncluding()) {
+					pushResult(line, i);
+				}
+				continue;
+			}
+
+			// Unknown directives fail loudly outside inactive branches
 			if (isCurrentlyIncluding()) {
-				pushResult(line, i);
+				throwAt(i, `Unknown directive: ${directiveName(directiveLine)}`);
 			}
 			continue;
 		}

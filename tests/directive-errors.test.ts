@@ -1,0 +1,482 @@
+import * as fs from 'fs';
+import * as os from 'os';
+import * as path from 'path';
+import { execFileSync } from 'child_process';
+import { compile, advanced, WgslPlusError } from '../src/index';
+import { evaluateExpression } from '../src/tools/preprocessing/evaluator';
+import { Macro } from '../src/tools/preprocessing/types';
+
+describe('PER-1828 directive and expression errors', () => {
+	let tempDir: string;
+
+	beforeEach(() => {
+		tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgsl-plus-directive-errors-'));
+	});
+
+	afterEach(() => {
+		fs.rmSync(tempDir, { recursive: true, force: true });
+	});
+
+	function write(name: string, contents: string): string {
+		const filePath = path.join(tempDir, name);
+		fs.mkdirSync(path.dirname(filePath), { recursive: true });
+		fs.writeFileSync(filePath, contents);
+		return filePath;
+	}
+
+	function expectWgslPlusError(
+		fn: () => unknown,
+		expected: { message?: RegExp | string; file?: string | RegExp; line?: number },
+	): WgslPlusError {
+		let caught: unknown;
+		try {
+			fn();
+		} catch (error) {
+			caught = error;
+		}
+		expect(caught).toBeInstanceOf(WgslPlusError);
+		const err = caught as WgslPlusError;
+		if (expected.message !== undefined) {
+			expect(err.message).toMatch(expected.message);
+		}
+		if (expected.file !== undefined) {
+			if (typeof expected.file === 'string') {
+				expect(err.file).toBe(expected.file);
+				expect(err.message).toContain(expected.file);
+			} else {
+				expect(err.file).toMatch(expected.file);
+				expect(err.message).toMatch(expected.file);
+			}
+		}
+		if (expected.line !== undefined) {
+			expect(err.line).toBe(expected.line);
+			expect(err.message).toMatch(new RegExp(`(^|[^0-9])${expected.line}([^0-9]|$)`));
+		}
+		return err;
+	}
+
+	describe('malformed #if / #elif expressions', () => {
+		test('empty #if throws WgslPlusError with line', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('fn ok() {}\n#if\nfn x() {}\n#endif\n'),
+				{
+					message: /Malformed|#if|empty/i,
+					line: 2,
+				},
+			);
+		});
+
+		test('unbalanced parentheses throw', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#if (1 + 2\nfn x() {}\n#endif\n'),
+				{
+					message: /Malformed|expression/i,
+					line: 1,
+				},
+			);
+		});
+
+		test('missing operand after operator throws', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#if 1 +\nfn x() {}\n#endif\n'),
+				{
+					message: /Malformed|expression/i,
+					line: 1,
+				},
+			);
+		});
+
+		test('leading operator without left operand throws', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#if && 1\nfn x() {}\n#endif\n'),
+				{
+					message: /Malformed|expression/i,
+					line: 1,
+				},
+			);
+		});
+
+		test('unexpected tokens throw', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#if 1 2\nfn x() {}\n#endif\n'),
+				{
+					message: /Malformed|expression/i,
+					line: 1,
+				},
+			);
+		});
+
+		test('invalid token @ throws', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#if @\nfn x() {}\n#endif\n'),
+				{
+					message: /Malformed|expression/i,
+					line: 1,
+				},
+			);
+		});
+
+		test('malformed #elif throws with correct line', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#if 0\n#elif === 1\nfn x() {}\n#endif\n'),
+				{
+					message: /Malformed|expression/i,
+					line: 2,
+				},
+			);
+		});
+
+		test('malformed #if inside #include reports included file and line', () => {
+			const helper = write('helper.wgsl', [
+				'fn helper_ok() {}',
+				'#if (1 + 2',
+				'fn bad() {}',
+				'#endif',
+				'',
+			].join('\n'));
+			const root = write('root.wgsl', '#include "helper.wgsl"\nfn root() {}\n');
+
+			expectWgslPlusError(
+				() => compile({ input: root }),
+				{
+					message: /Malformed|expression/i,
+					file: helper,
+					line: 2,
+				},
+			);
+		});
+
+		test('compile does not write output when #if is malformed', () => {
+			const input = write('bad.wgsl', '#if 1 +\nfn x() {}\n#endif\n');
+			const output = path.join(tempDir, 'out.wgsl');
+
+			expect(() => compile({ input, output })).toThrow(WgslPlusError);
+			expect(fs.existsSync(output)).toBe(false);
+		});
+
+		test('evaluateExpression throws instead of returning false', () => {
+			const defines = new Map<string, Macro>();
+			defines.set('VERSION', { value: '2' });
+
+			expect(() => evaluateExpression('', defines)).toThrow();
+			expect(() => evaluateExpression('VERSION ==', defines)).toThrow();
+			expect(() => evaluateExpression('(VERSION', defines)).toThrow();
+			expect(() => evaluateExpression('&&', defines)).toThrow();
+			expect(() => evaluateExpression('VERSION == && PLATFORM', defines)).toThrow();
+			expect(() => evaluateExpression('(VERSION > 2', defines)).toThrow();
+			expect(() => evaluateExpression('VERSION > < 2', defines)).toThrow();
+		});
+	});
+
+	describe('malformed #ifdef / #ifndef / #define / #undef', () => {
+		test('missing macro name on #ifdef throws', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#ifdef\nfn x() {}\n#endif\n'),
+				{
+					message: /#ifdef|macro name|identifier/i,
+					line: 1,
+				},
+			);
+		});
+
+		test('invalid macro name on #ifndef throws', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#ifndef 123\nfn x() {}\n#endif\n'),
+				{
+					message: /#ifndef|macro name|identifier/i,
+					line: 1,
+				},
+			);
+		});
+
+		test('missing macro name on #undef throws', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#undef\nfn x() {}\n'),
+				{
+					message: /#undef|macro name|identifier/i,
+					line: 1,
+				},
+			);
+		});
+
+		test('missing macro name on #define throws', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#define\nfn x() {}\n'),
+				{
+					message: /#define|macro name|identifier/i,
+					line: 1,
+				},
+			);
+		});
+	});
+
+	describe('unknown directives', () => {
+		test('#error throws Unknown directive with line', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('fn ok() {}\n#error foo\n'),
+				{
+					message: /Unknown directive:\s*#error/,
+					line: 2,
+				},
+			);
+		});
+
+		test('#pragma throws Unknown directive', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#pragma once\nfn ok() {}\n'),
+				{
+					message: /Unknown directive:\s*#pragma/,
+					line: 1,
+				},
+			);
+		});
+
+		test('typo #defien throws Unknown directive', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#defien X 1\nfn ok() {}\n'),
+				{
+					message: /Unknown directive:\s*#defien/,
+					line: 1,
+				},
+			);
+		});
+
+		test('bare # throws Unknown directive', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#\nfn ok() {}\n'),
+				{
+					message: /Unknown directive:\s*#/,
+					line: 1,
+				},
+			);
+		});
+
+		test('leftover #include fails cleanly instead of leaking', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#include "never-linked.wgsl"\nfn ok() {}\n'),
+				{
+					message: /#include|Unknown directive/i,
+					line: 1,
+				},
+			);
+		});
+
+		test('malformed #include syntax fails cleanly', () => {
+			expectWgslPlusError(
+				() => advanced.preprocess('#include missing-quotes\nfn ok() {}\n'),
+				{
+					message: /#include|Unknown directive/i,
+					line: 1,
+				},
+			);
+		});
+
+		test('unknown directive inside #include reports included file and line', () => {
+			const helper = write('helper.wgsl', [
+				'fn helper_ok() {}',
+				'#defien BROKEN 1',
+				'fn after() {}',
+				'',
+			].join('\n'));
+			const root = write('root.wgsl', '#include "helper.wgsl"\nfn root() {}\n');
+
+			expectWgslPlusError(
+				() => compile({ input: root }),
+				{
+					message: /Unknown directive:\s*#defien/,
+					file: helper,
+					line: 2,
+				},
+			);
+		});
+
+		test('compile does not write output for unknown directives', () => {
+			const input = write('bad.wgsl', '#pragma once\nfn main() {}\n');
+			const output = path.join(tempDir, 'out.wgsl');
+
+			expect(() => compile({ input, output })).toThrow(WgslPlusError);
+			expect(fs.existsSync(output)).toBe(false);
+		});
+	});
+
+	describe('comment safety', () => {
+		test('unknown directives inside // comments are preserved', () => {
+			const source = [
+				'// #defien foo',
+				'// #pragma once',
+				'// #error boom',
+				'fn ok() {}',
+			].join('\n');
+
+			expect(advanced.preprocess(source)).toContain('// #defien foo');
+			expect(advanced.preprocess(source)).toContain('// #pragma once');
+			expect(advanced.preprocess(source)).toContain('// #error boom');
+		});
+
+		test('unknown directives inside /* */ comments are preserved', () => {
+			const source = [
+				'/* #defien foo */',
+				'/* #pragma once */',
+				'fn ok() {}',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('/* #defien foo */');
+			expect(result).toContain('/* #pragma once */');
+		});
+
+		test('unknown directives inside multi-line block comments are preserved', () => {
+			const source = [
+				'/*',
+				'#defien foo',
+				'#pragma once',
+				'#error boom',
+				'*/',
+				'fn ok() {}',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('#defien foo');
+			expect(result).toContain('#pragma once');
+			expect(result).toContain('#error boom');
+			expect(result).toContain('fn ok() {}');
+		});
+
+		test('unknown directives inside nested WGSL block comments are preserved', () => {
+			const source = [
+				'/* outer /* #pragma once */ still comment',
+				'#defien nested 1',
+				'*/',
+				'fn ok() {}',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('#pragma once');
+			expect(result).toContain('#defien nested 1');
+			expect(result).toContain('fn ok() {}');
+		});
+	});
+
+	describe('inactive branch safety', () => {
+		test('unknown directives inside #if 0 do not error', () => {
+			const source = [
+				'#if 0',
+				'#pragma foo',
+				'#defien BAR 1',
+				'#error boom',
+				'#endif',
+				'fn ok() {}',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('fn ok() {}');
+			expect(result).not.toContain('#pragma');
+			expect(result).not.toContain('#defien');
+			expect(result).not.toContain('#error');
+		});
+
+		test('nested conditionals inside inactive branches still track depth', () => {
+			const source = [
+				'#if 0',
+				'#if 1',
+				'#pragma nested',
+				'#endif',
+				'#defien SKIPPED 1',
+				'#endif',
+				'fn ok() {}',
+			].join('\n');
+
+			expect(advanced.preprocess(source)).toContain('fn ok() {}');
+		});
+	});
+
+	describe('valid expressions still work', () => {
+		test('parentheses, logic, comparisons, defined(), arithmetic, and macros', () => {
+			const source = [
+				'#define VERSION 2',
+				'#define FEATURE',
+				'#define SCALE 3',
+				'#if (VERSION > 1) && (VERSION < 3)',
+				'const a: u32 = 1;',
+				'#endif',
+				'#if defined(FEATURE) || defined(MISSING)',
+				'const b: u32 = 2;',
+				'#endif',
+				'#if !defined(MISSING) && SCALE == 1 + 2',
+				'const c: u32 = 3;',
+				'#endif',
+				'#if VERSION != 1 && VERSION >= 2 && VERSION <= 2',
+				'const d: u32 = 4;',
+				'#endif',
+				'#ifdef FEATURE',
+				'const e: u32 = 5;',
+				'#endif',
+				'#ifndef MISSING',
+				'const f: u32 = 6;',
+				'#endif',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('const a: u32 = 1;');
+			expect(result).toContain('const b: u32 = 2;');
+			expect(result).toContain('const c: u32 = 3;');
+			expect(result).toContain('const d: u32 = 4;');
+			expect(result).toContain('const e: u32 = 5;');
+			expect(result).toContain('const f: u32 = 6;');
+		});
+
+		test('#binding and #entrypoint still pass through preprocess', () => {
+			const source = [
+				'#binding "data"',
+				'#entrypoint "main"',
+				'fn main() {}',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('#binding "data"');
+			expect(result).toContain('#entrypoint "main"');
+		});
+	});
+
+	describe('CLI exits non-zero without writing output', () => {
+		test('malformed #if causes non-zero exit and no output file', () => {
+			const input = write('cli-bad.wgsl', '#if 1 +\nfn main() {}\n#endif\n');
+			const output = path.join(tempDir, 'cli-out.wgsl');
+			const cliPath = path.resolve(__dirname, '../dist/cli.js');
+
+			let exitCode = 0;
+			try {
+				execFileSync(process.execPath, [cliPath, input, '-o', output], {
+					encoding: 'utf8',
+					stdio: ['pipe', 'pipe', 'pipe'],
+				});
+			} catch (error) {
+				const err = error as { status?: number };
+				exitCode = err.status ?? 0;
+			}
+
+			expect(exitCode).not.toBe(0);
+			expect(fs.existsSync(output)).toBe(false);
+		});
+
+		test('unknown directive causes non-zero exit and no output file', () => {
+			const input = write('cli-unknown.wgsl', '#defien X 1\nfn main() {}\n');
+			const output = path.join(tempDir, 'cli-unknown-out.wgsl');
+			const cliPath = path.resolve(__dirname, '../dist/cli.js');
+
+			let exitCode = 0;
+			try {
+				execFileSync(process.execPath, [cliPath, input, '-o', output], {
+					encoding: 'utf8',
+					stdio: ['pipe', 'pipe', 'pipe'],
+				});
+			} catch (error) {
+				const err = error as { status?: number };
+				exitCode = err.status ?? 0;
+			}
+
+			expect(exitCode).not.toBe(0);
+			expect(fs.existsSync(output)).toBe(false);
+		});
+	});
+});
