@@ -97,6 +97,20 @@ describe('PER-1830 include-once guard', () => {
 		expect(result).not.toContain('#include');
 	});
 
+	test('inactive include does not suppress a later active include', () => {
+		write('common.wgsl', 'fn common() {}\n');
+		const main = write('main.wgsl', '#if 0\n#include "common.wgsl"\n#endif\n#include "common.wgsl"\nfn main() { common(); }\n');
+		const result = compile({ input: main });
+		expect(countOccurrences(result.code, 'fn common()')).toBe(1);
+	});
+
+	test.each([0, 1])('mutually exclusive includes emit the active copy (condition %i)', (condition) => {
+		write('common.wgsl', 'fn common() {}\n');
+		const main = write('main.wgsl', `#if ${condition}\n#include "common.wgsl"\n#else\n#include "common.wgsl"\n#endif\n#include "common.wgsl"\n`);
+		const result = compile({ input: main });
+		expect(countOccurrences(result.code, 'fn common()')).toBe(1);
+	});
+
 	test('relative path variants resolve to the same canonical file', () => {
 		write('common.wgsl', 'fn common() {}\n');
 		fs.mkdirSync(path.join(tempDir, 'sub'));

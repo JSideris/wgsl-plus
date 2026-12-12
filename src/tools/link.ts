@@ -97,6 +97,7 @@ function walkLinkedFile(
 	included: Set<string>,
 	includedLines: string[],
 	origins: SourceOrigin[],
+	guards?: { files: Map<string, number>; lines: number[] },
 ): void {
 	const absolutePath = path.resolve(filePath);
 
@@ -111,7 +112,7 @@ function walkLinkedFile(
 	}
 
 	// Include-once: a completed file is not emitted again (diamond / repeats).
-	if (included.has(absolutePath)) {
+	if (!guards && included.has(absolutePath)) {
 		return;
 	}
 
@@ -124,6 +125,13 @@ function walkLinkedFile(
 	processing.add(absolutePath);
 	processingStack.push(absolutePath);
 	included.add(absolutePath);
+	if (guards) {
+		if (!guards.files.has(absolutePath)) guards.files.set(absolutePath, guards.files.size);
+		const guard = guards.files.get(absolutePath)!;
+		guards.lines.push(includedLines.length, includedLines.length + 1);
+		includedLines.push(`#ifndef __WGSL_PLUS_INCLUDE_GUARD_${guard}`, `#define __WGSL_PLUS_INCLUDE_GUARD_${guard}`);
+		origins.push({ file: absolutePath, line: 1 }, { file: absolutePath, line: 1 });
+	}
 
 	const content = fs.readFileSync(absolutePath, 'utf-8');
 	const lines = splitLines(content);
@@ -148,7 +156,7 @@ function walkLinkedFile(
 
 			// Already-included files are skipped without re-reading; existence was
 			// proven on the first inclusion.
-			if (included.has(relativePath)) {
+			if (!guards && included.has(relativePath)) {
 				continue;
 			}
 
@@ -166,11 +174,17 @@ function walkLinkedFile(
 				included,
 				includedLines,
 				origins,
+				guards,
 			);
 		} else {
 			includedLines.push(line);
 			origins.push({ file: absolutePath, line: lineNumber });
 		}
+	}
+
+	if (guards) {
+		includedLines.push('#endif');
+		origins.push({ file: absolutePath, line: lines.length });
 	}
 
 	processingStack.pop();
@@ -218,6 +232,26 @@ export function linkWithOrigins(importFiles: string[]): LinkResult {
 			includedLines,
 			origins,
 		);
+	}
+	// Conditional branches are evaluated after linking. Emit guards for every
+	// occurrence so that only an occurrence in an active branch consumes it.
+	if (includedLines.some((line) => /^\s*#(?:if|ifdef|ifndef)\b/.test(line))) {
+		const guardedLines: string[] = [];
+		const guardedOrigins: SourceOrigin[] = [];
+		const guards = { files: new Map<string, number>(), lines: [] as number[] };
+		for (const importFile of importFiles) {
+			walkLinkedFile(importFile, new Set(), [], new Set(), guardedLines, guardedOrigins, guards);
+		}
+		// Pick a prefix absent from the source so generated macros cannot collide
+		// with user macros or identifiers.
+		let prefix = '__WGSL_PLUS_INCLUDE_GUARD_';
+		const guardLines = new Set(guards.lines);
+		const source = guardedLines.filter((_, i) => !guardLines.has(i)).join('\n');
+		while (source.includes(prefix)) prefix += '_';
+		return {
+			code: guardedLines.map((line, i) => guardLines.has(i) ? line.replace('__WGSL_PLUS_INCLUDE_GUARD_', prefix) : line).join('\n'),
+			origins: guardedOrigins,
+		};
 	}
 	return {
 		code: includedLines.join('\n'),
