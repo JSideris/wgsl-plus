@@ -20,6 +20,7 @@ type ProtectedScan = {
 function protectNonCodeRegions(
 	line: string,
 	initialBlockDepth = 0,
+	marker = '###',
 ): ProtectedScan {
 	const regions: string[] = [];
 	let text = '';
@@ -27,7 +28,7 @@ function protectNonCodeRegions(
 	let blockDepth = initialBlockDepth;
 
 	const pushProtected = (value: string): void => {
-		text += `###PROTECTED_REGION_${regions.length}###`;
+		text += `${marker}${regions.length}${marker}`;
 		regions.push(value);
 	};
 
@@ -116,9 +117,14 @@ export function expandMacros(
 	defines: Map<string, Macro>,
 	options?: ExpandMacrosOptions,
 ): string {
+	let marker = '###';
+	while (line.includes(marker) || Array.from(defines.values()).some(macro => macro.value.includes(marker))) {
+		marker += '#';
+	}
 	const { text: protectedLine, regions } = protectNonCodeRegions(
 		line,
 		options?.initialBlockDepth ?? 0,
+		marker,
 	);
 
 	// Process macros on the protected line
@@ -130,6 +136,14 @@ export function expandMacros(
 	// Build a sorted list of macros to process, longer names first to avoid partial replacements
 	const sortedMacros = Array.from(defines.entries())
 		.sort((a, b) => b[0].length - a[0].length);
+
+	// Only block comments can act as whitespace between a macro name and `(`.
+	const blockCommentMarkers = regions
+		.map((region, i) => (region.startsWith('/*') || (i === 0 && (options?.initialBlockDepth ?? 0) > 0)) ? `${marker}${i}${marker}` : '')
+		.filter(Boolean);
+	const invocationGap = blockCommentMarkers.length
+		? `(?:\\s|${blockCommentMarkers.join('|')})*`
+		: '\\s*';
 
 	// Iterate until no more expansions are possible or we reach max iterations
 	while (changed && iterationCount < MAX_ITERATIONS) {
@@ -144,7 +158,7 @@ export function expandMacros(
 				// (optionally followed by a protected trailing comment region).
 				const isDefinedRegex = new RegExp(`^\\s*${name}\\s+is\\s+defined\\s*$`);
 				const isDefinedWithCommentRegex = new RegExp(
-					`^\\s*${name}\\s+is\\s+defined\\s*(###PROTECTED_REGION_\\d+###)?\\s*$`,
+					`^\\s*${name}\\s+is\\s+defined\\s*(${marker}\\d+${marker})?\\s*$`,
 				);
 
 				if (isDefinedRegex.test(result) || isDefinedWithCommentRegex.test(result)) {
@@ -166,7 +180,7 @@ export function expandMacros(
 				}
 			} else {
 				// Function-like macro
-				const functionLikeRegex = new RegExp(`\\b${name}\\s*\\(`, "g");
+				const functionLikeRegex = new RegExp(`\\b${name}(${invocationGap})\\(`, "g");
 				let match;
 				let lastIndex = 0;
 				let newResult = "";
@@ -218,7 +232,7 @@ export function expandMacros(
 					}
 
 					// Add to the result
-					newResult += result.substring(lastIndex, startIndex) + expansion;
+					newResult += result.substring(lastIndex, startIndex) + (match[1].match(new RegExp(`${marker}\\d+${marker}`, 'g')) || []).join('') + expansion;
 					lastIndex = i;
 					functionMacroChanged = true;
 
@@ -243,7 +257,7 @@ export function expandMacros(
 
 	// Restore protected strings/comments (function form so `$` in source is literal)
 	for (let i = 0; i < regions.length; i++) {
-		const placeholder = `###PROTECTED_REGION_${i}###`;
+		const placeholder = `${marker}${i}${marker}`;
 		result = result.split(placeholder).join(regions[i]);
 	}
 

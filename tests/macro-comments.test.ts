@@ -24,6 +24,19 @@ describe('PER-1829 macros are not expanded inside comments', () => {
 			);
 		});
 
+		test('protected markers cannot be expanded as macro identifiers', () => {
+			defines.set('PROTECTED_REGION_0', { value: '1' });
+			expect(expandMacros('let x = 0; // unchanged comment', defines)).toBe(
+				'let x = 0; // unchanged comment',
+			);
+		});
+
+		test('block comments between a function macro and its arguments are preserved', () => {
+			expect(expandMacros('ADD /* note */ (1, 2)', defines)).toBe('/* note */((1) + (2))');
+			expect(expandMacros('ADD/* one *//* two */(1, 2)', defines)).toBe('/* one *//* two */((1) + (2))');
+			expect(expandMacros('ADD "text" (1, 2)', defines)).toBe('ADD "text" (1, 2)');
+		});
+
 		test('object-like macros in whole-line // comments stay verbatim', () => {
 			expect(expandMacros('// FOO is the answer', defines)).toBe('// FOO is the answer');
 		});
