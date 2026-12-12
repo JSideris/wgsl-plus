@@ -112,48 +112,84 @@ function expandMacroValue(macro: Macro): string {
 /** Defense-in-depth cap on a fully expanded #if/#elif expression. */
 const MAX_EXPANDED_LENGTH = 65536;
 
-function ensureExpansionLength(text: string, originalExpr: string): string {
-	if (text.length > MAX_EXPANDED_LENGTH) {
+const IDENTIFIER_PATTERN = /[a-zA-Z_][a-zA-Z0-9_]*/g;
+
+type ExpansionBudget = {
+	remaining: number;
+	originalExpr: string;
+};
+
+function chargeBudget(budget: ExpansionBudget, amount: number): void {
+	if (amount > budget.remaining) {
 		throw new Error(
-			`Macro expansion exceeded maximum length (${MAX_EXPANDED_LENGTH}) in "${originalExpr.trim()}"`,
+			`Macro expansion exceeded maximum length (${MAX_EXPANDED_LENGTH}) in "${budget.originalExpr.trim()}"`,
 		);
 	}
-	return text;
+	budget.remaining -= amount;
 }
 
 /**
  * Expand object-like macros with C-preprocessor "blue paint": a macro is not
- * re-expanded inside its own expansion. Also enforces MAX_EXPANDED_LENGTH.
+ * re-expanded inside its own expansion. Fragments are accumulated with a shared
+ * remaining-length budget so oversized expansions throw before allocating them.
  */
 function expandObjectMacros(
 	expr: string,
 	defines: Map<string, Macro>,
 	originalExpr: string,
 ): string {
+	const budget: ExpansionBudget = {
+		remaining: MAX_EXPANDED_LENGTH,
+		originalExpr,
+	};
+
 	const expand = (text: string, active: Set<string>): string => {
-		ensureExpansionLength(text, originalExpr);
+		const parts: string[] = [];
+		let lastIndex = 0;
+		// Fresh regex per call so recursive expansions don't clobber lastIndex.
+		const identifierPattern = new RegExp(IDENTIFIER_PATTERN.source, 'g');
 
-		const replaced = text.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (match, identifier: string) => {
+		let match: RegExpExecArray | null;
+		while ((match = identifierPattern.exec(text)) !== null) {
+			const index = match.index;
+			const identifier = match[0];
+
+			if (index > lastIndex) {
+				const literal = text.slice(lastIndex, index);
+				chargeBudget(budget, literal.length);
+				parts.push(literal);
+			}
+
 			if (active.has(identifier)) {
-				// Already expanding this macro — leave the token painted.
-				return match;
+				// Painted: leave the token unexpanded.
+				chargeBudget(budget, identifier.length);
+				parts.push(identifier);
+			} else {
+				const macro = defines.get(identifier);
+				if (macro && !macro.params) {
+					active.add(identifier);
+					try {
+						// Nested expand charges each fragment of the value as it goes.
+						parts.push(expand(expandMacroValue(macro), active));
+					} finally {
+						active.delete(identifier);
+					}
+				} else {
+					chargeBudget(budget, identifier.length);
+					parts.push(identifier);
+				}
 			}
 
-			const macro = defines.get(identifier);
-			if (!macro || macro.params) {
-				return match;
-			}
+			lastIndex = index + identifier.length;
+		}
 
-			active.add(identifier);
-			try {
-				const value = ensureExpansionLength(expandMacroValue(macro), originalExpr);
-				return ensureExpansionLength(expand(value, active), originalExpr);
-			} finally {
-				active.delete(identifier);
-			}
-		});
+		if (lastIndex < text.length) {
+			const literal = text.slice(lastIndex);
+			chargeBudget(budget, literal.length);
+			parts.push(literal);
+		}
 
-		return ensureExpansionLength(replaced, originalExpr);
+		return parts.join('');
 	};
 
 	return expand(expr, new Set());

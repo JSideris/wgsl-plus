@@ -616,6 +616,23 @@ describe('PER-1828 directive and expression errors', () => {
 			);
 		});
 
+		test('many occurrences of a large macro hit the length limit incrementally', () => {
+			// Compact source whose naive replace() would allocate ~80MB before rejecting.
+			const chunk = '9'.repeat(8191);
+			const occurrences = 10000;
+			const defines = new Map<string, Macro>();
+			defines.set('BIG', { value: chunk });
+			const expr = Array(occurrences).fill('BIG').join('+');
+
+			const started = Date.now();
+			expect(() => evaluateExpression(expr, defines)).toThrow(/maximum length|Macro expansion/i);
+			const elapsed = Date.now() - started;
+
+			// Must reject after only a few fragments (~9 * 8191 > 64KiB), without
+			// building the full ~82MB expanded string via String.replace().
+			expect(elapsed).toBeLessThan(100);
+		});
+
 		test('legitimate numeric alias chain still evaluates', () => {
 			const source = [
 				'#define X Y',
