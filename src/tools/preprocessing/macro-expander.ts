@@ -389,9 +389,14 @@ export function expandMacros(
 						regions,
 						marker,
 					);
-					result = newResult;
-					changed = true;
-					break;
+					// Self-referential macros (LONG → LONG) match but leave the text
+					// unchanged; only restart when the line actually changed so later
+					// macros still get a chance within the iteration budget.
+					if (newResult !== result) {
+						result = newResult;
+						changed = true;
+						break;
+					}
 				}
 			} else {
 				// Function-like macro
