@@ -120,6 +120,29 @@ describe('PER-1829 macros are not expanded inside comments', () => {
 			expect(expandMacros('let x = NOTE;', defines)).toBe('let x = 1 /* FOO */;');
 		});
 
+		test('nested comments from args substituted into comment bodies leave no placeholders', () => {
+			defines.set('F', { value: '/* x */ 1', params: ['x'] });
+
+			const result = expandMacros('F(/* hi */)', defines);
+			expect(result).not.toMatch(/###/);
+			expect(result).toBe('/* /* hi */ */ 1');
+		});
+
+		test('line comments introduced by expansion shield the rest of the source line', () => {
+			defines.set('NOTE', { value: '// comment' });
+			defines.set('FOO', { value: '42' });
+
+			expect(expandMacros('NOTE FOO', defines)).toBe('// comment FOO');
+			expect(expandMacros('NOTE FOO', defines)).not.toContain('42');
+		});
+
+		test('block comments introduced between a name and ( still allow function-like expansion', () => {
+			defines.set('A', { value: 'F /* comment */' });
+			defines.set('F', { value: 'x', params: ['x'] });
+
+			expect(expandMacros('A(1)', defines)).toBe('/* comment */1');
+		});
+
 		test('trailing / in expansion does not fuse with a following protected comment', () => {
 			defines.set('F', { value: 'x/', params: ['x'] });
 
