@@ -109,6 +109,56 @@ function expandMacroValue(macro: Macro): string {
 	return stripped || '0';
 }
 
+/** Defense-in-depth cap on a fully expanded #if/#elif expression. */
+const MAX_EXPANDED_LENGTH = 65536;
+
+function ensureExpansionLength(text: string, originalExpr: string): string {
+	if (text.length > MAX_EXPANDED_LENGTH) {
+		throw new Error(
+			`Macro expansion exceeded maximum length (${MAX_EXPANDED_LENGTH}) in "${originalExpr.trim()}"`,
+		);
+	}
+	return text;
+}
+
+/**
+ * Expand object-like macros with C-preprocessor "blue paint": a macro is not
+ * re-expanded inside its own expansion. Also enforces MAX_EXPANDED_LENGTH.
+ */
+function expandObjectMacros(
+	expr: string,
+	defines: Map<string, Macro>,
+	originalExpr: string,
+): string {
+	const expand = (text: string, active: Set<string>): string => {
+		ensureExpansionLength(text, originalExpr);
+
+		const replaced = text.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (match, identifier: string) => {
+			if (active.has(identifier)) {
+				// Already expanding this macro — leave the token painted.
+				return match;
+			}
+
+			const macro = defines.get(identifier);
+			if (!macro || macro.params) {
+				return match;
+			}
+
+			active.add(identifier);
+			try {
+				const value = ensureExpansionLength(expandMacroValue(macro), originalExpr);
+				return ensureExpansionLength(expand(value, active), originalExpr);
+			} finally {
+				active.delete(identifier);
+			}
+		});
+
+		return ensureExpansionLength(replaced, originalExpr);
+	};
+
+	return expand(expr, new Set());
+}
+
 /**
  * Evaluates a preprocessor conditional expression (whether conditions are true or false).
  * Throws on empty or malformed expressions instead of silently returning false.
@@ -158,23 +208,10 @@ export function evaluateExpression(expr: string, defines: Map<string, Macro>): b
 		},
 	);
 
-	// Expand object-like macros to a fixed point so aliases like
-	// #define X Y / #define Y "hello" still surface the string for validation.
-	const MAX_MACRO_PASSES = 100;
-	for (let pass = 0; pass < MAX_MACRO_PASSES; pass++) {
-		let changed = false;
-		expr = expr.replace(/\b([a-zA-Z_][a-zA-Z0-9_]*)\b/g, (match, identifier) => {
-			const macro = defines.get(identifier);
-			if (macro && !macro.params) {
-				changed = true;
-				return expandMacroValue(macro);
-			}
-			return match;
-		});
-		if (!changed) {
-			break;
-		}
-	}
+	// Expand object-like macros with recursion paint + length limit so aliases
+	// like #define X Y / #define Y "hello" still surface strings, without
+	// allowing #define X X+X to explode.
+	expr = expandObjectMacros(expr, defines, originalExpr);
 
 	// Reject strings introduced by macro expansion BEFORE turning leftover
 	// identifiers (including words inside quotes) into 0.

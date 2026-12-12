@@ -569,6 +569,88 @@ describe('PER-1828 directive and expression errors', () => {
 		});
 	});
 
+	describe('macro expansion recursion and size guards', () => {
+		test('self-referential #define X X+X terminates without OOM', () => {
+			const source = [
+				'#define X X+X',
+				'#if X',
+				'const kept: u32 = 1;',
+				'#else',
+				'const other: u32 = 1;',
+				'#endif',
+				'fn ok() {}',
+			].join('\n');
+
+			// Must terminate quickly (recursion paint or equivalent), not explode.
+			const result = advanced.preprocess(source);
+			expect(result).toContain('fn ok() {}');
+			expect(result).not.toMatch(/X\+X\+X/);
+		});
+
+		test('mutual recursion #define A B / #define B A terminates without OOM', () => {
+			const source = [
+				'#define A B',
+				'#define B A',
+				'#if A',
+				'const kept: u32 = 1;',
+				'#endif',
+				'fn ok() {}',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('fn ok() {}');
+		});
+
+		test('non-cyclic exponential macro chain hits expansion length limit', () => {
+			const lines: string[] = ['#define M0 1+1'];
+			for (let i = 1; i <= 20; i++) {
+				lines.push(`#define M${i} M${i - 1}+M${i - 1}`);
+			}
+			lines.push('#if M20', 'const bad: u32 = 1;', '#endif');
+
+			expectWgslPlusError(
+				() => advanced.preprocess(lines.join('\n')),
+				{
+					message: /maximum length|Macro expansion|too large/i,
+				},
+			);
+		});
+
+		test('legitimate numeric alias chain still evaluates', () => {
+			const source = [
+				'#define X Y',
+				'#define Y 3',
+				'#if X == 3',
+				'const ok: u32 = 1;',
+				'#else',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			const result = advanced.preprocess(source);
+			expect(result).toContain('const ok: u32 = 1;');
+			expect(result).not.toContain('const bad: u32 = 1;');
+		});
+
+		test('legitimate string alias chain still throws', () => {
+			const source = [
+				'#define X Y',
+				'#define Y "hello"',
+				'#if X',
+				'const bad: u32 = 1;',
+				'#endif',
+			].join('\n');
+
+			expectWgslPlusError(
+				() => advanced.preprocess(source),
+				{
+					message: /string|Malformed/i,
+					line: 3,
+				},
+			);
+		});
+	});
+
 	describe('comments stripped from #define values', () => {
 		test('trailing // in #define does not pollute dependent macro values', () => {
 			const source = [
