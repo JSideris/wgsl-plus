@@ -463,8 +463,9 @@ function collectReferencedSources(
 		return;
 	}
 
-	// Directories / unreadable targets stay in `referenced` for overwrite
-	// protection, but discovery must not throw (inactive includes skip them).
+	// Non-files (e.g. directories) stay in `referenced` for overwrite protection
+	// but cannot be scanned for transitive includes. Unreadable *files* fail
+	// closed so a hidden `#include` cannot be overwritten silently.
 	let content: string;
 	try {
 		const stats = fs.statSync(absolutePath);
@@ -472,8 +473,15 @@ function collectReferencedSources(
 			return;
 		}
 		content = fs.readFileSync(absolutePath, 'utf-8');
-	} catch {
-		return;
+	} catch (error) {
+		const code = (error as NodeJS.ErrnoException)?.code;
+		if (code === 'EISDIR') {
+			return;
+		}
+		const reason = error instanceof Error ? error.message : String(error);
+		throw new Error(
+			`Unable to read included source for overwrite protection: ${absolutePath} (${reason})`,
+		);
 	}
 
 	const lines = splitLines(content);
