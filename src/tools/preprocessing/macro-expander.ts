@@ -289,6 +289,84 @@ function isExactIsDefinedLine(result: string, name: string): boolean {
 	return exact.test(result) || withLineComment.test(result);
 }
 
+function replacementStartsWithOpenParen(text: string): boolean {
+	const afterGap = skipWsAndBlockComments(text, 0);
+	return afterGap < text.length && text[afterGap] === '(';
+}
+
+/**
+ * True when `text` ends in code with a function-like macro name, ignoring
+ * trailing whitespace and complete block comments.
+ */
+function replacementEndsWithFunctionLikeName(
+	text: string,
+	defines: Map<string, Macro>,
+): boolean {
+	let i = 0;
+	let blockDepth = 0;
+	let pendingIdent: string | null = null;
+
+	while (i < text.length) {
+		if (blockDepth > 0) {
+			if (text.startsWith('/*', i)) {
+				blockDepth += 1;
+				i += 2;
+				continue;
+			}
+			if (text.startsWith('*/', i)) {
+				blockDepth -= 1;
+				i += 2;
+				continue;
+			}
+			i += 1;
+			continue;
+		}
+
+		if (STRING_QUOTE_CHARS.has(text[i])) {
+			pendingIdent = null;
+			i = skipString(text, i);
+			continue;
+		}
+
+		if (text.startsWith('//', i)) {
+			i += 2;
+			while (i < text.length && text[i] !== '\n' && text[i] !== '\r') {
+				i += 1;
+			}
+			continue;
+		}
+
+		if (text.startsWith('/*', i)) {
+			i = skipBlockComment(text, i);
+			continue;
+		}
+
+		if (isWhitespace(text[i])) {
+			i += 1;
+			continue;
+		}
+
+		if (isIdentStart(text[i])) {
+			const start = i;
+			i += 1;
+			while (i < text.length && isIdentContinue(text[i])) {
+				i += 1;
+			}
+			pendingIdent = text.slice(start, i);
+			continue;
+		}
+
+		pendingIdent = null;
+		i += 1;
+	}
+
+	if (!pendingIdent) {
+		return false;
+	}
+	const macro = defines.get(pendingIdent);
+	return !!(macro && macro.params);
+}
+
 /**
  * Expands macros by scanning the real text directly (no placeholders).
  * Comments and strings are copied verbatim; macros expand only in code.
@@ -313,6 +391,7 @@ export function expandMacros(
 		let blockDepth = initialBlockDepth;
 		let breakForOpenState = false;
 		let expansionsThisPass = 0;
+		let pendingFunctionMacro = false;
 
 		/**
 		 * Splice `replacement` after `prefix`, updating `result`.
@@ -338,15 +417,14 @@ export function expandMacros(
 				return;
 			}
 
-			// A replacement that begins with `(` (after whitespace/block comments)
-			// may complete a function-like call whose name was already scanned
-			// (e.g. F OPEN BAD(1,2)) with OPEN → `(`). End the pass so the next
-			// full scan can bind F to that paren before expanding BAD.
-			const afterGap = skipWsAndBlockComments(replacement, 0);
-			if (afterGap < replacement.length && replacement[afterGap] === '(') {
+			// Only end the pass for `(` when a bare function-like name is waiting
+			// (F OPEN … with OPEN → `(`). Ordinary X → (1) must keep going.
+			if (pendingFunctionMacro && replacementStartsWithOpenParen(replacement)) {
 				breakForOpenState = true;
 				return;
 			}
+
+			pendingFunctionMacro = replacementEndsWithFunctionLikeName(replacement, defines);
 
 			const spacedBefore = wouldFormCommentToken(prefix, replacement);
 			const replacementStart = prefix.length + (spacedBefore ? 1 : 0);
@@ -400,6 +478,7 @@ export function expandMacros(
 			const ch = result[index];
 
 			if (STRING_QUOTE_CHARS.has(ch)) {
+				pendingFunctionMacro = false;
 				const end = skipString(result, index);
 				output += result.slice(index, end);
 				index = end;
@@ -407,6 +486,7 @@ export function expandMacros(
 			}
 
 			if (result.startsWith('//', index)) {
+				pendingFunctionMacro = false;
 				const start = index;
 				index += 2;
 				while (index < result.length && result[index] !== '\n' && result[index] !== '\r') {
@@ -418,6 +498,7 @@ export function expandMacros(
 			}
 
 			if (result.startsWith('/*', index)) {
+				// Complete block comments do not clear a pending function-like name.
 				const end = skipBlockComment(result, index);
 				output += result.slice(index, end);
 				index = end;
@@ -438,6 +519,7 @@ export function expandMacros(
 						const parsed = parseArgList(result, afterGap, macro.params.length);
 						if (!parsed) {
 							output += ident;
+							pendingFunctionMacro = true;
 							index = end;
 							continue;
 						}
@@ -455,19 +537,28 @@ export function expandMacros(
 						const replacement = gapComments + expansion;
 
 						if (replacement !== originalSlice) {
+							pendingFunctionMacro = false;
 							applyReplacement(output, replacement, parsed.endIndex, ident);
 							continue;
 						}
 
 						// Identical expansion (e.g. F(x) → F(x)): still scan arguments.
 						output += result.slice(index, afterGap + 1);
+						pendingFunctionMacro = false;
 						index = afterGap + 1;
 						continue;
 					}
+
+					// Function-like name not followed by `(` — may get a deferred `(`.
+					output += ident;
+					pendingFunctionMacro = true;
+					index = end;
+					continue;
 				}
 
 				if (macro && !macro.params) {
 					if (isExactIsDefinedLine(result, ident)) {
+						pendingFunctionMacro = false;
 						output += ident;
 						index = end;
 						continue;
@@ -478,16 +569,25 @@ export function expandMacros(
 						continue;
 					}
 
+					pendingFunctionMacro = false;
 					output += ident;
 					index = end;
 					continue;
 				}
 
+				pendingFunctionMacro = false;
 				output += ident;
 				index = end;
 				continue;
 			}
 
+			if (isWhitespace(ch)) {
+				output += ch;
+				index += 1;
+				continue;
+			}
+
+			pendingFunctionMacro = false;
 			output += ch;
 			index += 1;
 		}

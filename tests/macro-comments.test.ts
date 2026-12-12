@@ -126,6 +126,26 @@ describe('PER-1829 macros are not expanded inside comments', () => {
 			defines.set('BAD', { value: 'x', params: ['x'] });
 
 			expect(expandMacros('F OPEN BAD(1,2))', defines)).toBe('1');
+			// Gap block comments between the bare name and deferred `(` are kept,
+			// matching F /* note */(…) — BAD must still not expand first.
+			expect(expandMacros('F /* note */ OPEN BAD(1,2))', defines)).toBe(
+				'/* note */1',
+			);
+		});
+
+		test('many parenthesized object-like macros on one line all expand', () => {
+			defines.set('X', { value: '(1)' });
+			const input = Array(150).fill('X').join(' + ');
+			const expected = Array(150).fill('(1)').join(' + ');
+			expect(expandMacros(input, defines)).toBe(expected);
+		});
+
+		test('parenthesized macros after a bare function-like name all expand', () => {
+			defines.set('F', { value: '1', params: ['x'] });
+			defines.set('X', { value: '(1)' });
+			const input = `F + ${Array(150).fill('X').join(' + ')}`;
+			const expected = `F + ${Array(150).fill('(1)').join(' + ')}`;
+			expect(expandMacros(input, defines)).toBe(expected);
 		});
 
 		test('strings introduced by macro expansion stay protected from later macros', () => {
