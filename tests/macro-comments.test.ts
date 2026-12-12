@@ -97,6 +97,29 @@ describe('PER-1829 macros are not expanded inside comments', () => {
 			);
 		});
 
+		test('many object-like macros on one line all expand in full-line passes', () => {
+			defines.set('X', { value: '1' });
+			const input = Array(150).fill('X').join(' + ');
+			const expected = Array(150).fill('1').join(' + ');
+			expect(expandMacros(input, defines)).toBe(expected);
+		});
+
+		test('many string-producing macros on one line all expand', () => {
+			defines.set('MSG', { value: '"FOO"' });
+			defines.set('FOO', { value: '42' });
+			const input = Array(150).fill('MSG').join(' + ');
+			const expected = Array(150).fill('"FOO"').join(' + ');
+			expect(expandMacros(input, defines)).toBe(expected);
+		});
+
+		test('unchanged function-like invocations still expand macros inside arguments', () => {
+			defines.set('F', { value: 'F(x)', params: ['x'] });
+			defines.set('X', { value: '1' });
+
+			expect(expandMacros('F(X) + X', defines)).toBe('F(1) + 1');
+			expect(expandMacros('F(F(X))', defines)).toBe('F(F(1))');
+		});
+
 		test('strings introduced by macro expansion stay protected from later macros', () => {
 			defines.set('MSG', { value: '"FOO"' });
 			defines.set('FOO', { value: '42' });

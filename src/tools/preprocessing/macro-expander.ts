@@ -120,6 +120,77 @@ function extractGapBlockComments(gap: string): string {
 }
 
 /**
+ * True when scanning `text` from code context ends inside a line comment,
+ * an unclosed block comment, or an unclosed string literal.
+ */
+function leavesOpenNonCodeState(text: string): boolean {
+	let i = 0;
+	let blockDepth = 0;
+	let inString = false;
+	let stringChar = '';
+
+	while (i < text.length) {
+		if (blockDepth > 0) {
+			if (text.startsWith('/*', i)) {
+				blockDepth += 1;
+				i += 2;
+				continue;
+			}
+			if (text.startsWith('*/', i)) {
+				blockDepth -= 1;
+				i += 2;
+				continue;
+			}
+			i += 1;
+			continue;
+		}
+
+		if (inString) {
+			if (text[i] === '\\' && i + 1 < text.length) {
+				i += 2;
+				continue;
+			}
+			if (text[i] === stringChar) {
+				inString = false;
+				i += 1;
+				continue;
+			}
+			i += 1;
+			continue;
+		}
+
+		const ch = text[i];
+		if (STRING_QUOTE_CHARS.has(ch)) {
+			inString = true;
+			stringChar = ch;
+			i += 1;
+			continue;
+		}
+
+		if (text.startsWith('//', i)) {
+			i += 2;
+			while (i < text.length && text[i] !== '\n' && text[i] !== '\r') {
+				i += 1;
+			}
+			if (i >= text.length) {
+				return true;
+			}
+			continue;
+		}
+
+		if (text.startsWith('/*', i)) {
+			blockDepth = 1;
+			i += 2;
+			continue;
+		}
+
+		i += 1;
+	}
+
+	return blockDepth > 0 || inString;
+}
+
+/**
  * Parse a balanced argument list starting at `openParenIndex` (`(`).
  * Respects nested parens, strings, and line/block comments.
  */
@@ -240,16 +311,64 @@ export function expandMacros(
 		let output = '';
 		let index = 0;
 		let blockDepth = initialBlockDepth;
-		let restarted = false;
+		let breakForOpenState = false;
+		let expansionsThisPass = 0;
 
-		const applyReplacement = (prefix: string, replacement: string, endIndex: number): void => {
+		/**
+		 * Splice `replacement` after `prefix`, updating `result`.
+		 * Continues the same pass afterward unless the replacement leaves an
+		 * open comment/string state (then the next full pass rescans).
+		 */
+		const applyReplacement = (
+			prefix: string,
+			replacement: string,
+			endIndex: number,
+			expandedIdent: string,
+		): void => {
+			const withReplacement = joinAvoidingCommentTokens(prefix, replacement);
 			const rest = result.slice(endIndex);
-			result = joinAvoidingCommentTokens(joinAvoidingCommentTokens(prefix, replacement), rest);
+			result = joinAvoidingCommentTokens(withReplacement, rest);
 			changed = true;
-			restarted = true;
+			expansionsThisPass += 1;
+
+			if (leavesOpenNonCodeState(replacement)) {
+				// Remainder stays on `result` for the next full-line pass
+				// (e.g. NOTE → // comment must shield the rest of the line).
+				breakForOpenState = true;
+				return;
+			}
+
+			const spacedBefore = wouldFormCommentToken(prefix, replacement);
+			const replacementStart = prefix.length + (spacedBefore ? 1 : 0);
+
+			// If the replacement begins with the same identifier we just expanded,
+			// continue after it to avoid infinite in-pass recursion
+			// (RECURSIVE → RECURSIVE + 1). Same when this pass has already done a
+			// large number of expansions (mutual recursion FOO ↔ BAR).
+			const leadsWithSameIdent =
+				replacement.length >= expandedIdent.length &&
+				replacement.startsWith(expandedIdent) &&
+				(replacement.length === expandedIdent.length ||
+					!isIdentContinue(replacement[expandedIdent.length]));
+
+			const continueAfter =
+				leadsWithSameIdent || expansionsThisPass >= MAX_ITERATIONS;
+
+			if (continueAfter) {
+				output = withReplacement;
+				if (rest.length > 0 && wouldFormCommentToken(withReplacement, rest)) {
+					output += ' ';
+				}
+				index = output.length;
+			} else {
+				// Rescan from the replacement start so newly introduced macros
+				// (A → F /* c */) can expand in this same pass.
+				output = spacedBefore ? `${prefix} ` : prefix;
+				index = replacementStart;
+			}
 		};
 
-		while (index < result.length && !restarted) {
+		while (index < result.length && !breakForOpenState) {
 			if (blockDepth > 0) {
 				if (result.startsWith('/*', index)) {
 					output += '/*';
@@ -319,18 +438,20 @@ export function expandMacros(
 							);
 						}
 
-						const gapComments = extractGapBlockComments(result.slice(end, afterGap));
+						const gap = result.slice(end, afterGap);
+						const gapComments = extractGapBlockComments(gap);
 						const expansion = substituteParams(macro.value, macro.params, parsed.args);
 						const originalSlice = result.slice(index, parsed.endIndex);
 						const replacement = gapComments + expansion;
 
 						if (replacement !== originalSlice) {
-							applyReplacement(output, replacement, parsed.endIndex);
-							break;
+							applyReplacement(output, replacement, parsed.endIndex, ident);
+							continue;
 						}
 
-						output += originalSlice;
-						index = parsed.endIndex;
+						// Identical expansion (e.g. F(x) → F(x)): still scan arguments.
+						output += result.slice(index, afterGap + 1);
+						index = afterGap + 1;
 						continue;
 					}
 				}
@@ -343,8 +464,8 @@ export function expandMacros(
 					}
 
 					if (macro.value !== ident) {
-						applyReplacement(output, macro.value, end);
-						break;
+						applyReplacement(output, macro.value, end, ident);
+						continue;
 					}
 
 					output += ident;
@@ -361,7 +482,7 @@ export function expandMacros(
 			index += 1;
 		}
 
-		if (!restarted) {
+		if (!breakForOpenState) {
 			result = output;
 		}
 	}
