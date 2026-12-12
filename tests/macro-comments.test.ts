@@ -120,6 +120,14 @@ describe('PER-1829 macros are not expanded inside comments', () => {
 			expect(expandMacros('F(F(X))', defines)).toBe('F(F(1))');
 		});
 
+		test('deferred open-paren does not expand discarded args before the outer call', () => {
+			defines.set('F', { value: '1', params: ['x'] });
+			defines.set('OPEN', { value: '(' });
+			defines.set('BAD', { value: 'x', params: ['x'] });
+
+			expect(expandMacros('F OPEN BAD(1,2))', defines)).toBe('1');
+		});
+
 		test('strings introduced by macro expansion stay protected from later macros', () => {
 			defines.set('MSG', { value: '"FOO"' });
 			defines.set('FOO', { value: '42' });

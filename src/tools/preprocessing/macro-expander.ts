@@ -338,6 +338,16 @@ export function expandMacros(
 				return;
 			}
 
+			// A replacement that begins with `(` (after whitespace/block comments)
+			// may complete a function-like call whose name was already scanned
+			// (e.g. F OPEN BAD(1,2)) with OPEN → `(`). End the pass so the next
+			// full scan can bind F to that paren before expanding BAD.
+			const afterGap = skipWsAndBlockComments(replacement, 0);
+			if (afterGap < replacement.length && replacement[afterGap] === '(') {
+				breakForOpenState = true;
+				return;
+			}
+
 			const spacedBefore = wouldFormCommentToken(prefix, replacement);
 			const replacementStart = prefix.length + (spacedBefore ? 1 : 0);
 
