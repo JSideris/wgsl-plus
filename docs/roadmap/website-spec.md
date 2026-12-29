@@ -262,7 +262,9 @@ wgsl-plus/
 │   │   ├── docs-content-styles.css
 │   │   └── examples-styles.css
 │   ├── utils/
-│   │   └── markdown.ts              # lightweight MD→HTML (Gearbox2D-style)
+│   │   ├── markdown.ts              # lightweight MD→HTML (Gearbox2D-style)
+│   │   ├── browser-link.ts          # in-memory #include flatten matching link.ts
+│   │   └── wrap-output.ts           # generateOutput string templates for the browser
 │   ├── examples/
 │   │   ├── categories/
 │   │   │   ├── composition-examples.ts
@@ -286,25 +288,31 @@ wgsl-plus/
 ├── scripts/
 │   ├── generate-llms-txt.js         # concatenate docs → llms-full.txt
 │   └── (optional) vite plugins
-├── vite.config.ts                   # root: 'site', base: './'
+├── vite.config.ts                   # root: 'site', base: './', outDir: dist-site
 ├── .github/workflows/
 │   └── site.yml                     # test + site build + gh-pages
 └── package.json                     # add site / site:build scripts
 ```
 
-Library sources under `src/` and tests under `tests/` remain authoritative. The site may **import** built package code or `src/` via Vite aliases for demos; never re-implement the preprocessor in the browser for documentation claims — call the real library (bundled for browser where APIs do not need `fs`, or run link/compile demos against in-memory fixtures with a thin browser-compatible shim for `#include` demos).
+Website build output directory is **`dist-site/`** at the repo root (gitignored). `dist/` remains the TypeScript library emit that npm publishes.
+
+Library sources under `src/` and tests under `tests/` remain authoritative. Browser demos must call the real string-only preprocessor; linking demos use a Node-free helper over in-memory fixtures. Never alias or import `src/index.ts`, `src/advanced.ts`, `src/compile.ts`, or `src/tools/link.ts` into the static bundle.
 
 ### 4.1 Browser demo strategy (critical)
 
-`compile` / `advanced.link` use Node `fs`. For the static site:
+`compile`, `advanced.link`, and `src/advanced.ts` pull Node `fs` / `path`. `src/index.ts` re-exports those Node modules, so the package entry is not a browser-safe import. `src/tools/generate-output.ts` imports Node `path`.
 
-1. **Preprocess playground:** call `advanced.preprocess(code)` in-browser (string-only; no `fs`). Primary hero demo.
-2. **Link / compile demos:** either  
-   - **Preferred:** pre-bake fixture graphs into virtual FS maps and provide a tiny site helper that mirrors `#include` resolution over a `Map<path, string>` by reusing documented behavior, **or**  
-   - Bundle Node-free wrappers that accept `{ [path]: source }` and invoke the same preprocess path after a browser-side include flatten that matches `link.ts` semantics (include-once, conditionals, cycles).  
-3. Document in the showcase that full CLI / `compile({ input, output })` is Node; browser demos show preprocessing and linking semantics faithfully.
+**Browser-safe preprocess entry:** default export of `src/tools/preprocessing/preprocess-wgsl.ts` (`preprocessWgsl`). That function is what `advanced.preprocess` wraps, and the module graph under `tools/preprocessing/` plus `source-origin.ts` / `error.ts` has no `fs` imports. Leftover `#include` lines throw `Unexpected #include directive (includes must be resolved during linking)` from `conditional-processor.ts`.
 
-Do **not** claim the browser runs the npm CLI binary.
+For the static site:
+
+1. **Preprocess-only playground (string in, string out):** import `preprocessWgsl` and pass source that contains macros / conditionals and **no** `#include`. Use this for fixture modes that are already flattened.
+2. **Homepage and any demo whose left pane shows `#include`:** flatten the fixture graph first with the site’s in-memory linker (step 3), then pass the linked string to `preprocessWgsl`. Feeding `#include` straight into `preprocessWgsl` fails.
+3. **Link / compile demos:** pre-bake fixture graphs into `Map<path, source>` and provide `site/utils/browser-link.ts` (or equivalent) that mirrors `link.ts` include resolution: recursive includes, include-once on active branches, inactive `#if` / `#else` behavior, and cycle detection. After flatten, run `preprocessWgsl`.
+4. **Multi-format preview:** wrap the processed WGSL with the same string templates as `generateOutput` (`export default \`...\`;` / `module.exports = \`...\`;` and the same escaping of `` ` ``, `\`, `${`). Implement that wrapper in site code; do not import `generateOutput` in the browser.
+5. Document in the showcase that full CLI / `compile({ input, output })` / `advanced.link` are Node APIs. Browser demos show preprocessing and linking semantics faithfully.
+
+The browser does not run the npm CLI binary.
 
 ---
 
@@ -321,9 +329,9 @@ Must include:
    One supporting sentence on macros, `#include`, multi-format output.  
    CTA group: `Get started` → `#quick-start` or docs; `View on GitHub`; `npm install wgsl-plus`.
 2. **Interactive or side-by-side visual demo** of preprocessing / linking:  
-   - Left: WGSL+ source with `#include`, `#define`, `#if` / `#ifdef`.  
-   - Right: live `advanced.preprocess` (and/or linked) output.  
-   - Controls: toggle a feature flag define; switch output preview tabs (`wgsl` / `js` ESM snippet / `ts` snippet) using the same wrapping rules as `generateOutput`.  
+   - Left: WGSL+ source with `#include`, `#define`, `#if` / `#ifdef` (virtual multi-file fixture).  
+   - Right: live output after **in-memory link, then `preprocessWgsl`** (§4.1). `#include` must be resolved before preprocess; leftover includes throw.  
+   - Controls: toggle a feature flag define; switch output preview tabs (`wgsl` / `js` ESM snippet / `ts` snippet) using the same wrapping rules as `generateOutput` (site-side wrapper; see §4.1).  
    - No detached floating badges over the demo media.
 3. **Quick-start** — install + usage:
 
@@ -346,7 +354,7 @@ const { code } = compile({
    File linking · C-like macros & conditionals · Multi-format output (WGSL / JS / TS) · Minify / prettify / obfuscate · Source-mapped errors · CLI + programmatic API.
 5. Clean global navigation as in §3.
 
-**Visual:** see §8 Design System. Prefer a shader-code atmosphere (monospace panes, subtle grid / gradient) — not flat white, not purple-glow clichés.
+**Visual:** see §7 Visual Design System. Prefer a shader-code atmosphere (monospace panes, subtle grid / gradient) — not flat white, not purple-glow clichés.
 
 ### 5.2 Documentation — `site/documentation.html` + `docs/*.md`
 
@@ -395,7 +403,7 @@ Each markdown file must be accurate to the library:
 | `error-line-mapping.md` | `WgslPlusError` fields; message prefix formats (`file:line:column`); origins through includes and stripped `#if` branches; examples from `tests/error-locations.test.ts` / `directive-errors.test.ts` |
 | `cli-and-api.md` | Full CLI table; `CompileOptions` / `CompileResult`; `advanced.preprocess` / `advanced.link`; typed exports |
 | `limitations.md` | Verbatim-faithful notes from readme limitations + CLI version skew note |
-| `ai-agent-docs.md` | Point agents to `/llms.txt` and `/llms-full.txt`; describe site map |
+| `ai-agent-docs.md` | Point agents to the project-relative files `llms.txt` and `llms-full.txt` beside `index.html` (canonical URLs `https://jsideris.github.io/wgsl-plus/llms.txt` and `https://jsideris.github.io/wgsl-plus/llms-full.txt`); describe site map. Origin-absolute `/llms.txt` is wrong on GitHub Pages project hosting. |
 
 Internal doc links use relative `.md` names; the markdown parser must rewrite them to hashes (Gearbox2D behavior).
 
@@ -415,7 +423,7 @@ Gearbox2D-like shell adapted for a **compiler** product:
 
 1. **Diamond include-once** — `common.wgsl` included from `a.wgsl` and `b.wgsl`; output contains `fn common()` exactly once (matches `tests/include-once.test.ts`).
 2. **Nested includes** — `root → mid → leaf` with whitespace before `#include`.
-3. **Multi-entry link** — `advanced.link([a, b])` order preserved.
+3. **Multi-entry link** — multiple entry files concatenated in argument order (same order as `advanced.link([a, b])` on Node).
 
 **B. Conditional feature flags**
 
@@ -426,7 +434,7 @@ Gearbox2D-like shell adapted for a **compiler** product:
 **C. Multi-target bundling**
 
 7. **Emit WGSL / JS ESM / JS CJS / TS** — same linked source; show wrapper differences from `generateOutput`.
-8. **Minify vs prettify vs obfuscate** — mutually exclusive; show size delta; obfuscate preserves `#entrypoint "main"` name.
+8. **Minify vs prettify vs obfuscate** — mutually exclusive; show size delta; obfuscate preserves `#entrypoint "main"` name. Browser showcase may pre-bake transform outputs from the Node library (or import the string-only `minify` / `prettify` / `obfuscate` modules if they stay `fs`-free). Do not import `compile` in the page.
 
 **D. Diagnostics**
 
@@ -444,7 +452,7 @@ type ShowcaseExample = {
 	description: string; // markdown
 	fixtures: Record<string, string>; // virtual paths → WGSL+
 	entry: string | string[];
-	mode: 'preprocess' | 'link' | 'compile-memory';
+	mode: 'preprocess' | 'link' | 'compile-memory'; // preprocess = preprocessWgsl on include-free source; link / compile-memory = browser-link then preprocessWgsl
 	controls?: Array<{ type: 'toggle' | 'select'; id: string; label: string; /* … */ }>;
 	defaultFormat?: 'wgsl' | 'js' | 'ts';
 	defaultExportType?: 'esm' | 'commonjs';
@@ -463,8 +471,8 @@ Purpose: reproducible **compile/link/preprocess throughput**, not GPU frame time
    - **Medium:** ~10–20 files, shallow include tree, mixed `#ifdef` / `#define`.
    - **Large:** ~50–100 files or generated graph with diamond includes, nested conditionals, and macro-heavy headers (generate in `site/benchmarks/fixtures/` at build or runtime from a deterministic seed).
 2. **Operations measured** (separate timers via `performance.now()`):
-   - `advanced.preprocess` only (string).
-   - Browser-side link-equivalent flatten + preprocess (same as showcase helper).
+   - `preprocessWgsl` only (string; same function as `advanced.preprocess`).
+   - Browser-side link-equivalent flatten + `preprocessWgsl` (same as showcase helper).
    - Optional: Node harness script `scripts/bench-node.mjs` using real `compile` / `advanced.link` for CI-comparable numbers (publish results JSON under `site/public/measurements.json` when run in CI).
 3. **Cold vs warm**
    - Cold: first N=1 run after load / after fixture swap.
@@ -502,7 +510,7 @@ Every HTML entrypoint:
 - `og:image` = absolute `social-card.png` (1200×630)
 - `twitter:card` = `summary_large_image`
 - Favicons + `site.webmanifest` (name: WGSL-Plus, start_url: `./`, display: standalone, theme colors from design tokens)
-- `llms.txt` in `public/` so it is served at site root after deploy
+- `llms.txt` in `public/` so it is served next to `index.html` after deploy (relative URLs; Pages path is `https://jsideris.github.io/wgsl-plus/llms.txt`)
 
 ---
 
@@ -527,17 +535,21 @@ export default defineConfig({
 				benchmarks: resolve(__dirname, 'site/benchmarks.html'),
 			},
 		},
-		outDir: '../dist/site',
+		// Keep the site out of `dist/`. package.json `files` ships the entire `dist` tree to npm.
+		outDir: '../dist-site',
 		emptyOutDir: true,
 	},
 	resolve: {
 		alias: {
-			// Prefer built dist for demos; fall back to src during active library development
-			'wgsl-plus': resolve(__dirname, 'src/index.ts'),
+			// String-only preprocessor. Do not alias the package root or `src/index.ts`
+			// (those re-export `compile` / `advanced.link`, which import Node `fs`).
+			'wgsl-plus-preprocess': resolve(__dirname, 'src/tools/preprocessing/preprocess-wgsl.ts'),
 		},
 	},
 });
 ```
+
+Also add `dist-site/` to `.gitignore` (alongside existing `dist/`). Update the library `build` so `tsc` still writes only to `dist/`; website output must never land under the published `dist` directory.
 
 `package.json` scripts to add:
 
@@ -565,7 +577,7 @@ Port or adapt Gearbox2D’s `site/utils/markdown.ts` capabilities needed for doc
 
 `scripts/generate-llms-txt.js`:
 
-1. Write short `site/public/llms.txt` (project blurb + links to docs hashes + showcase + benchmarks + full dump).
+1. Write short `site/public/llms.txt` (project blurb + relative links such as `documentation.html#introduction`, `showcase.html`, `benchmarks.html`, and `llms-full.txt` — never origin-absolute `/llms.txt`).
 2. Concatenate all `docs/*.md` (stable order from `structure.md`) into `site/public/llms-full.txt`.
 3. Run as part of `site:build` (same pattern as Gearbox2D).
 
@@ -591,10 +603,10 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  test-and-deploy:
+  test-and-build:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -606,14 +618,32 @@ jobs:
       - run: npm test
       - run: npm run build
       - run: npm run site:build
-      - run: touch dist/site/.nojekyll
-      - name: Deploy to GitHub Pages
+      - run: touch dist-site/.nojekyll
+      - uses: actions/upload-artifact@v4
         if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+        with:
+          name: site
+          path: dist-site
+
+  deploy:
+    needs: test-and-build
+    if: github.ref == 'refs/heads/master' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: site
+          path: dist-site
+      - name: Deploy to GitHub Pages
         uses: JamesIves/github-pages-deploy-action@v4
         with:
-          folder: dist/site
+          folder: dist-site
           branch: gh-pages
 ```
+
+Pull-request and `workflow_dispatch` test jobs keep `contents: read`. Only the `master` push deploy job receives `contents: write`.
 
 Also ensure:
 
@@ -689,7 +719,9 @@ The site is **done** when all of the following hold:
 ### 8.1 Architecture
 
 - [ ] Vite multi-page build with `base: './'` and four HTML entrypoints.
-- [ ] Output lands in `dist/site` with `.nojekyll`.
+- [ ] Output lands in `dist-site` (outside published `dist/`) with `.nojekyll`.
+- [ ] Browser bundle imports `preprocessWgsl` (or the `wgsl-plus-preprocess` alias) and never `src/index.ts` / `compile` / `advanced.link`.
+- [ ] Homepage demo that shows `#include` links in memory before preprocess.
 - [ ] No React/Vue/Svelte/Next; plain HTML + CSS + TS modules only.
 - [ ] Relative asset URLs work from `https://jsideris.github.io/wgsl-plus/` and from a `file://` or nested proxy path smoke test.
 
@@ -708,7 +740,7 @@ The site is **done** when all of the following hold:
 - [ ] Documentation: all structure.md pages render; hash routing; mobile sidebar.
 - [ ] Showcase: ≥ the twelve example intents in §5.3; hash deep links; copy code.
 - [ ] Benchmarks: small/medium/large fixtures; cold vs warm; output byte overhead; methodology text on page.
-- [ ] `llms.txt` + `llms-full.txt` published at site root.
+- [ ] `llms.txt` + `llms-full.txt` published beside `index.html` and linked with relative or full Pages URLs (not origin-absolute `/llms.txt`).
 
 ### 8.4 Quality
 
@@ -736,8 +768,8 @@ The site is **done** when all of the following hold:
 
 1. Scaffold Vite multi-page + design tokens + shared nav/footer.
 2. Port markdown util; wire `documentation.html` + author markdown from this spec / readme.
-3. Homepage hero + `advanced.preprocess` playground.
-4. Showcase virtual-FS linker helper + example fixtures from tests/readme.
+3. Homepage hero + in-memory link then `preprocessWgsl` playground.
+4. Showcase `browser-link.ts` helper + example fixtures from tests/readme.
 5. Benchmarks fixtures + runners; optional Node bench script + measurements JSON.
 6. `llms.txt` generation; SEO/PWA icons; social card.
 7. GitHub Actions site workflow; verify Pages URL.
@@ -750,7 +782,7 @@ The site is **done** when all of the following hold:
 **One-liner:**  
 WGSL-Plus is a lightweight WGSL compiler with file linking, C-style preprocessing, and multi-format output for WebGPU shaders.
 
-**Install:** `npm install -g wgsl-plus` or `npx wgsl-plus [options] <input files>`
+**Install:** `npm install -g wgsl-plus` or `npx wgsl-plus input.wgsl -o output.wgsl` (`-o` / `--output` is required)
 
 **Programmatic:** `import { compile, advanced, WgslPlusError } from 'wgsl-plus'`
 
