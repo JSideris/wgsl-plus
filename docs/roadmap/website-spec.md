@@ -24,7 +24,6 @@ This specification defines a complete, build-ready static project website for **
 - No React / Vue / Svelte / Next / Astro app shells.
 - No server-side rendering or backend.
 - No WebGPU runtime requirement for the core docs/showcase (browser demos may *optionally* show WebGPU when available; preprocessing demos must work without a GPU).
-- No orbital mechanics, space-sim, or unrelated physics branding anywhere on the site or in copy.
 - Do not invent preprocessor directives, CLI flags, or package exports that are absent from the library.
 
 ---
@@ -701,7 +700,7 @@ The site is **done** when all of the following hold:
 - [ ] Include-once, inactive-branch, and cycle behaviors match tests.
 - [ ] Output wrappers match `generateOutput` (ESM / CJS / TS).
 - [ ] License/copyright/author/npm/GitHub metadata match repo files.
-- [ ] No invented APIs; no orbital/space-sim references.
+- [ ] No invented APIs.
 
 ### 8.3 Pages
 
