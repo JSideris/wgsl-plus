@@ -261,27 +261,55 @@ describe('Markdown renderer (site/utils/markdown.ts)', () => {
 		expect(html).toContain('<del>old</del>');
 	});
 
-	test('renders fenced code blocks with backticks and tildes using highlightCode', () => {
+	test('renders fenced code blocks with backticks and tildes using highlightCode across wgsl, ts, js, and bash', () => {
 		const md = [
 			'```wgsl',
+			'// header comment',
 			'#define FOO 1',
+			'@fragment',
 			'fn main() -> vec3<f32> { return vec3<f32>(0.0); }',
 			'```',
 			'',
-			'~~~bash',
-			'npm install -g wgsl-plus',
+			'```typescript',
+			'import { compile } from \'wgsl-plus\';',
+			'const opts: CompileOptions = { input: "a.wgsl" }; // config',
+			'```',
+			'',
+			'```javascript',
+			'const count = 42;',
+			'export default "shader";',
+			'```',
+			'',
+			'~~~sh',
+			'npm install -g wgsl-plus # global',
 			'~~~',
 		].join('\n');
 
 		const html = renderMarkdown(md);
 		expect(html).toContain('<pre class="code-block" data-lang="wgsl"><code class="language-wgsl">');
+		expect(html).toContain('<span class="tok-comment">// header comment</span>');
 		expect(html).toContain('<span class="tok-directive">#define</span>');
+		expect(html).toContain('<span class="tok-attr">@fragment</span>');
+		expect(html).toContain('<span class="tok-keyword">fn</span>');
 		expect(html).toContain('<span class="tok-type">vec3</span>&lt;<span class="tok-type">f32</span>&gt;');
+		expect(html).toContain('<span class="tok-number">0.0</span>');
+
+		expect(html).toContain('<pre class="code-block" data-lang="ts"><code class="language-ts">');
+		expect(html).toContain('<span class="tok-keyword">import</span>');
+		expect(html).toContain('<span class="tok-type">CompileOptions</span>');
+		expect(html).toContain('<span class="tok-string">&quot;a.wgsl&quot;</span>');
+		expect(html).toContain('<span class="tok-comment">// config</span>');
+
+		expect(html).toContain('<pre class="code-block" data-lang="js"><code class="language-js">');
+		expect(html).toContain('<span class="tok-number">42</span>');
+		expect(html).toContain('<span class="tok-string">&quot;shader&quot;</span>');
+
 		expect(html).toContain('<pre class="code-block" data-lang="bash"><code class="language-bash">');
 		expect(html).toContain('<span class="tok-flag">-g</span>');
+		expect(html).toContain('<span class="tok-comment"># global</span>');
 	});
 
-	test('neutralizes raw HTML XSS payloads and unsafe link schemes across all contexts', () => {
+	test('neutralizes raw HTML XSS payloads and unsafe link schemes across all contexts including code fences', () => {
 		const md = [
 			'# Heading <script>alert(1)</script>',
 			'',
@@ -295,7 +323,15 @@ describe('Markdown renderer (site/utils/markdown.ts)', () => {
 			'| --- |',
 			'| <script>table()</script> |',
 			'',
-			'[js](javascript:alert(1)) [data](data:text/html,<script>x</script>) [vbs](VbScript:msgbox(1))',
+			'```wgsl',
+			'// <script>fenceWgsl()</script> <img src=x onerror=alert(3)>',
+			'```',
+			'',
+			'```plaintext',
+			'<svg onload=alert(4)><iframe src="bad"></iframe>',
+			'```',
+			'',
+			'[js](javascript:alert(1)) [obf](  Java\tScript:alert(1)) [data](data:text/html,<script>x</script>) [vbs](VbScript:msgbox(1))',
 		].join('\n');
 
 		const html = renderMarkdown(md);
@@ -306,13 +342,18 @@ describe('Markdown renderer (site/utils/markdown.ts)', () => {
 		expect(html).not.toContain('href="javascript:');
 		expect(html).not.toContain('href="data:');
 		expect(html).not.toContain('href="VbScript:');
+		expect(html).not.toContain('Java\tScript:');
 		expect(html).toContain('&lt;script&gt;alert(1)&lt;/script&gt;');
+		expect(html).toContain('&lt;script&gt;fenceWgsl()&lt;/script&gt;');
+		expect(html).toContain('&lt;svg onload=alert(4)&gt;');
 		expect(html).toContain('<span class="unsafe-link">js</span>');
+		expect(html).toContain('<span class="unsafe-link">obf</span>');
 		expect(html).toContain('<span class="unsafe-link">data</span>');
 		expect(html).toContain('<span class="unsafe-link">vbs</span>');
+		expect(rewriteMarkdownHref('  Java\tScript:alert(1)').safe).toBe(false);
 	});
 
-	test('preserves WGSL generics across prose, headings, lists, tables, inline code, and code fences', () => {
+	test('preserves WGSL generics across prose, headings, lists, blockquotes, tables, inline code, and code fences', () => {
 		const md = [
 			'## Using vec3<f32>',
 			'',
@@ -320,15 +361,23 @@ describe('Markdown renderer (site/utils/markdown.ts)', () => {
 			'',
 			'- Item vec4<u32>',
 			'',
+			'> Quote with vec3<f32> and array<vec2<f32>>.',
+			'',
 			'| Type |',
 			'| --- |',
 			'| array<vec2<f32>> |',
+			'',
+			'```wgsl',
+			'fn sample(p: vec3<f32>, q: vec4<u32>) -> array<vec2<f32>> {}',
+			'```',
 		].join('\n');
 
 		const html = renderMarkdown(md);
 		expect(html).toContain('vec3&lt;f32&gt;');
 		expect(html).toContain('vec4&lt;u32&gt;');
 		expect(html).toContain('array&lt;vec2&lt;f32&gt;&gt;');
+		expect(html).toContain('<blockquote><p>Quote with vec3&lt;f32&gt; and array&lt;vec2&lt;f32&gt;&gt;.</p></blockquote>');
+		expect(html).toContain('<span class="tok-type">array</span>&lt;<span class="tok-type">vec2</span>&lt;<span class="tok-type">f32</span>&gt;&gt;');
 	});
 
 	test('rewriteMarkdownHref handles relative .md, excluded spec/traversal, non-.md relative, and external URLs', () => {
@@ -347,7 +396,13 @@ describe('Markdown renderer (site/utils/markdown.ts)', () => {
 			external: false,
 			safe: true,
 		});
+		expect(rewriteMarkdownHref('./error-line-mapping.md#wgslpluserror')).toEqual({
+			href: '#error-line-mapping/wgslpluserror',
+			external: false,
+			safe: true,
+		});
 		expect(rewriteMarkdownHref('roadmap/website-spec.md').safe).toBe(false);
+		expect(rewriteMarkdownHref('website-spec.md').safe).toBe(false);
 		expect(rewriteMarkdownHref('../secret.md').safe).toBe(false);
 		expect(rewriteMarkdownHref('/absolute.md').safe).toBe(false);
 		expect(rewriteMarkdownHref('showcase.html')).toEqual({
@@ -355,8 +410,28 @@ describe('Markdown renderer (site/utils/markdown.ts)', () => {
 			external: false,
 			safe: true,
 		});
+		expect(rewriteMarkdownHref('showcase.html#diamond-include-once')).toEqual({
+			href: 'showcase.html#diamond-include-once',
+			external: false,
+			safe: true,
+		});
+		expect(rewriteMarkdownHref('benchmarks.html')).toEqual({
+			href: 'benchmarks.html',
+			external: false,
+			safe: true,
+		});
+		expect(rewriteMarkdownHref('index.html')).toEqual({
+			href: 'index.html',
+			external: false,
+			safe: true,
+		});
 		expect(rewriteMarkdownHref('llms.txt')).toEqual({
 			href: 'llms.txt',
+			external: false,
+			safe: true,
+		});
+		expect(rewriteMarkdownHref('llms-full.txt')).toEqual({
+			href: 'llms-full.txt',
 			external: false,
 			safe: true,
 		});
@@ -370,16 +445,29 @@ describe('Markdown renderer (site/utils/markdown.ts)', () => {
 			external: true,
 			safe: true,
 		});
+		expect(rewriteMarkdownHref('http://example.com/docs')).toEqual({
+			href: 'http://example.com/docs',
+			external: true,
+			safe: true,
+		});
 
 		const linkHtml = renderMarkdown(
-			'[Install](installation.md) [Demo](showcase.html) [GitHub](https://github.com/JSideris/wgsl-plus)',
+			'[Install](installation.md) [Demo](showcase.html#diamond-include-once) [LLMs](llms-full.txt) [GitHub](https://github.com/JSideris/wgsl-plus)',
 		);
 		expect(linkHtml).toContain('<a href="#installation">Install</a>');
-		expect(linkHtml).toContain('<a href="showcase.html">Demo</a>');
-		expect(linkHtml).not.toContain('href="showcase.html" target="_blank"');
+		expect(linkHtml).toContain('<a href="showcase.html#diamond-include-once">Demo</a>');
+		expect(linkHtml).toContain('<a href="llms-full.txt">LLMs</a>');
+		expect(linkHtml).not.toContain('href="showcase.html#diamond-include-once" target="_blank"');
+		expect(linkHtml).not.toContain('href="llms-full.txt" target="_blank"');
 		expect(linkHtml).toContain(
 			'<a href="https://github.com/JSideris/wgsl-plus" target="_blank" rel="noopener noreferrer">GitHub</a>',
 		);
+
+		const noRewriteHtml = renderMarkdown('[Install](installation.md)', {
+			rewriteMdLinks: false,
+		});
+		expect(noRewriteHtml).toContain('<a href="installation.md">Install</a>');
+		expect(noRewriteHtml).not.toContain('href="#installation"');
 	});
 });
 
@@ -496,6 +584,12 @@ describe('Docs structure, sidebar, pager & hash router (site/utils/docs-structur
 
 const REPO_ROOT = path.resolve(__dirname, '..', '..');
 const DOCS_DIR = path.join(REPO_ROOT, 'docs');
+const SITE_DIR = path.join(REPO_ROOT, 'site');
+const PACKAGE_VERSION = (
+	JSON.parse(
+		fs.readFileSync(path.join(REPO_ROOT, 'package.json'), 'utf-8'),
+	) as { version: string }
+).version;
 
 const PHASE2_DOCS = [
 	'introduction.md',
@@ -654,7 +748,7 @@ describe('Phase 2 documentation pages (first 5 docs)', () => {
 
 	test('verifies factual coverage across all 5 Phase 2 docs', () => {
 		const intro = fs.readFileSync(path.join(DOCS_DIR, 'introduction.md'), 'utf-8');
-		expect(intro).toContain('1.1.0');
+		expect(intro).toContain(PACKAGE_VERSION);
 		expect(intro).toContain('linkWithOrigins');
 		expect(intro).toContain('preprocessWgslWithOrigins');
 		expect(intro).toContain('generateOutput');
@@ -664,7 +758,7 @@ describe('Phase 2 documentation pages (first 5 docs)', () => {
 		expect(intro).toContain('(showcase.html)');
 
 		const install = fs.readFileSync(path.join(DOCS_DIR, 'installation.md'), 'utf-8');
-		expect(install).toContain('1.1.0');
+		expect(install).toContain(PACKAGE_VERSION);
 		expect(install).toContain('npm install -g wgsl-plus');
 		expect(install).toContain('npx wgsl-plus');
 		expect(install).toContain('npm install wgsl-plus');
@@ -712,6 +806,8 @@ describe('Phase 2 documentation pages (first 5 docs)', () => {
 		expect(prep).toContain('65536');
 		expect(prep).toContain('#pragma');
 		expect(prep).toContain('#error');
+		expect(prep).toContain('Unknown directive: #pragma');
+		expect(prep).toContain('Unknown directive: #error');
 		const prepHtml = renderMarkdown(prep);
 		expect(prepHtml).toContain('callout-warning');
 
@@ -746,6 +842,44 @@ describe('Phase 2 documentation pages (first 5 docs)', () => {
 		expect(shadowOut).toContain('shadowResolution: f32,');
 		expect(shadowOut).toContain('shadowCascades: u32,');
 		expect(shadowOut).toContain('ambientIntensity: f32,');
+
+		const shadowLowOut = advanced.preprocess(
+			shadowExample.replace('#define SHADOW_QUALITY 2', '#define SHADOW_QUALITY 1'),
+		);
+		expect(shadowLowOut).toContain('shadowEnabled: bool,');
+		expect(shadowLowOut).toContain('ambientIntensity: f32,');
+		expect(shadowLowOut).not.toContain('shadowResolution');
+		expect(shadowLowOut).not.toContain('shadowCascades');
+
+		const shadowOffOut = advanced.preprocess(
+			shadowExample.replace('#define SHADOW_QUALITY 2', '#define SHADOW_QUALITY 0'),
+		);
+		expect(shadowOffOut).toContain('ambientIntensity: f32,');
+		expect(shadowOffOut).not.toContain('shadowEnabled');
+		expect(shadowOffOut).not.toContain('shadowResolution');
+		expect(shadowOffOut).not.toContain('shadowCascades');
+
+		expect(() => advanced.preprocess('#pragma once\nfn a() {}')).toThrow(
+			WgslPlusError,
+		);
+		expect(() => advanced.preprocess('#pragma once\nfn a() {}')).toThrow(
+			/Unknown directive: #pragma/,
+		);
+		expect(() => advanced.preprocess('#error boom\nfn a() {}')).toThrow(
+			WgslPlusError,
+		);
+		expect(() => advanced.preprocess('#error boom\nfn a() {}')).toThrow(
+			/Unknown directive: #error/,
+		);
+		expect(() =>
+			advanced.preprocess('#if 0\n#pragma once\n#error boom\n#endif\nfn ok() {}'),
+		).not.toThrow();
+		expect(() => advanced.preprocess('#if "hello"\nfn a() {}\n#endif')).toThrow(
+			WgslPlusError,
+		);
+		expect(() => advanced.preprocess('#if "hello"\nfn a() {}\n#endif')).toThrow(
+			/string literals are not allowed/,
+		);
 
 		const mobileExample = [
 			'#ifdef MOBILE',
@@ -889,17 +1023,67 @@ describe('Phase 3 documentation pages, docs/structure.md & llms.txt integration'
 			'Language & Pipeline',
 			'Reference',
 		]);
-		expect(structure.entries.map((e) => e.file)).toEqual([
-			'introduction.md',
-			'installation.md',
-			'ai-agent-docs.md',
-			'preprocessor-directives.md',
-			'include-linker.md',
-			'multi-format-output.md',
-			'transforms.md',
-			'error-line-mapping.md',
-			'cli-and-api.md',
-			'limitations.md',
+		expect(structure.entries).toEqual([
+			{
+				slug: 'introduction',
+				file: 'introduction.md',
+				title: 'Introduction',
+				section: 'Getting Started',
+			},
+			{
+				slug: 'installation',
+				file: 'installation.md',
+				title: 'Installation',
+				section: 'Getting Started',
+			},
+			{
+				slug: 'ai-agent-docs',
+				file: 'ai-agent-docs.md',
+				title: 'AI-Agent Docs / llms.txt',
+				section: 'Getting Started',
+			},
+			{
+				slug: 'preprocessor-directives',
+				file: 'preprocessor-directives.md',
+				title: 'Preprocessor Directives',
+				section: 'Language & Pipeline',
+			},
+			{
+				slug: 'include-linker',
+				file: 'include-linker.md',
+				title: 'Include Linker & Include-Once Guards',
+				section: 'Language & Pipeline',
+			},
+			{
+				slug: 'multi-format-output',
+				file: 'multi-format-output.md',
+				title: 'Multi-Format Output',
+				section: 'Language & Pipeline',
+			},
+			{
+				slug: 'transforms',
+				file: 'transforms.md',
+				title: 'Minify, Prettify & Obfuscate',
+				section: 'Language & Pipeline',
+			},
+			{
+				slug: 'error-line-mapping',
+				file: 'error-line-mapping.md',
+				title: 'Error & Line Mapping',
+				section: 'Language & Pipeline',
+			},
+			{
+				slug: 'cli-and-api',
+				file: 'cli-and-api.md',
+				title: 'CLI & Programmatic API Reference',
+				section: 'Reference',
+			},
+			{
+				slug: 'limitations',
+				file: 'limitations.md',
+				title: 'Notes & Limitations',
+				section: 'Reference',
+			},
 		]);
 		expect(
 			structure.entries.some((e) => e.file.includes('website-spec')),
@@ -916,6 +1100,10 @@ describe('Phase 3 documentation pages, docs/structure.md & llms.txt integration'
 			};
 		};
 
+		const repoSpecPath = path.join(DOCS_DIR, 'roadmap', 'website-spec.md');
+		expect(fs.existsSync(repoSpecPath)).toBe(true);
+		const sentinelHeading = '# WGSL-Plus Project Website Specification';
+
 		const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'wgsl-plus-llms-'));
 		try {
 			fs.copyFileSync(
@@ -923,6 +1111,9 @@ describe('Phase 3 documentation pages, docs/structure.md & llms.txt integration'
 				path.join(tempRoot, 'package.json'),
 			);
 			fs.cpSync(DOCS_DIR, path.join(tempRoot, 'docs'), { recursive: true });
+			expect(
+				fs.existsSync(path.join(tempRoot, 'docs', 'roadmap', 'website-spec.md')),
+			).toBe(true);
 
 			const result = generateLlmsTxt(tempRoot);
 			expect(result.docCount).toBe(10);
@@ -930,9 +1121,12 @@ describe('Phase 3 documentation pages, docs/structure.md & llms.txt integration'
 			const llmsTxt = fs.readFileSync(result.llmsTxtPath, 'utf-8');
 			const llmsFullTxt = fs.readFileSync(result.llmsFullTxtPath, 'utf-8');
 
+			expect(llmsTxt).toContain(PACKAGE_VERSION);
 			expect(llmsTxt).toContain('## Documentation Sections');
 			expect(llmsTxt.toLowerCase()).not.toContain('website-spec');
-			expect(llmsFullTxt.toLowerCase()).not.toContain('website-spec.md');
+			expect(llmsTxt).not.toContain(sentinelHeading);
+			expect(llmsFullTxt.toLowerCase()).not.toContain('website-spec');
+			expect(llmsFullTxt).not.toContain(sentinelHeading);
 
 			const expectedSlugs = [
 				'introduction',
@@ -963,6 +1157,24 @@ describe('Phase 3 documentation pages, docs/structure.md & llms.txt integration'
 					expect(href.startsWith('/')).toBe(false);
 				}
 			}
+
+			// Even if roadmap/website-spec.md is injected into docs/structure.md, it must stay excluded
+			const tempStructurePath = path.join(tempRoot, 'docs', 'structure.md');
+			fs.appendFileSync(
+				tempStructurePath,
+				'\n- `roadmap/website-spec.md`: Website Spec\n',
+			);
+			const injectedResult = generateLlmsTxt(tempRoot);
+			expect(injectedResult.docCount).toBe(10);
+			const injectedLlmsTxt = fs.readFileSync(injectedResult.llmsTxtPath, 'utf-8');
+			const injectedLlmsFull = fs.readFileSync(
+				injectedResult.llmsFullTxtPath,
+				'utf-8',
+			);
+			expect(injectedLlmsTxt.toLowerCase()).not.toContain('website-spec');
+			expect(injectedLlmsTxt).not.toContain(sentinelHeading);
+			expect(injectedLlmsFull.toLowerCase()).not.toContain('website-spec');
+			expect(injectedLlmsFull).not.toContain(sentinelHeading);
 		} finally {
 			fs.rmSync(tempRoot, { recursive: true, force: true });
 		}
@@ -1041,6 +1253,8 @@ describe('Phase 3 documentation pages, docs/structure.md & llms.txt integration'
 						const targetHeadings = headingsByFile.get(normalizedTarget);
 						expect(targetHeadings?.has(anchor)).toBe(true);
 					}
+				} else if (normalizedTarget.endsWith('.html')) {
+					expect(fs.existsSync(path.join(SITE_DIR, normalizedTarget))).toBe(true);
 				}
 			}
 		}
@@ -1097,7 +1311,7 @@ describe('Phase 3 documentation pages, docs/structure.md & llms.txt integration'
 			path.join(DOCS_DIR, 'cli-and-api.md'),
 			'utf-8',
 		);
-		expect(cliAndApi).toContain('1.1.0');
+		expect(cliAndApi).toContain(PACKAGE_VERSION);
 		for (const flag of [
 			'-o, --output',
 			'-t, --export-type',
@@ -1128,8 +1342,13 @@ describe('Phase 3 documentation pages, docs/structure.md & llms.txt integration'
 			path.join(DOCS_DIR, 'limitations.md'),
 			'utf-8',
 		);
-		expect(limitations).toContain('1.1.0');
+		expect(limitations).toContain(PACKAGE_VERSION);
 		expect(limitations).toContain('1.0.1');
+		const cliSource = fs.readFileSync(
+			path.join(REPO_ROOT, 'src', 'cli.ts'),
+			'utf-8',
+		);
+		expect(cliSource).toContain("const VERSION = '1.0.1';");
 		expect(limitations).toContain('#pragma');
 		expect(limitations).toContain('#error');
 		expect(limitations).toContain('5 non-critical');
@@ -1237,8 +1456,302 @@ describe('Phase 3 documentation pages, docs/structure.md & llms.txt integration'
 			expect(wgslErr.line).toBe(2);
 			expect(wgslErr.column).toBeUndefined();
 			expect(fs.existsSync(neverWritten)).toBe(false);
+
+			// 4. Standalone preprocess unmatched #if (no file, line 2)
+			let unmatchedErr: unknown;
+			try {
+				advanced.preprocess('fn ok() {}\n#if 1\nfn kept() {}');
+			} catch (err) {
+				unmatchedErr = err;
+			}
+			expect(unmatchedErr).toBeInstanceOf(WgslPlusError);
+			const unmatched = unmatchedErr as WgslPlusError;
+			expect(unmatched.file).toBeUndefined();
+			expect(unmatched.line).toBe(2);
+			expect(unmatched.message).toBe('2: Unmatched #if, #ifdef, or #ifndef');
+
+			// 5. Missing #include diagnostic via advanced.link
+			const missingRoot = writeFixture(
+				'missing-root.wgsl',
+				'fn header() {}\n#include "missing.wgsl"\n',
+			);
+			let missingErr: unknown;
+			try {
+				advanced.link([missingRoot]);
+			} catch (err) {
+				missingErr = err;
+			}
+			expect(missingErr).toBeInstanceOf(WgslPlusError);
+			const missing = missingErr as WgslPlusError;
+			expect(missing.file).toBe(missingRoot);
+			expect(missing.line).toBe(2);
+			expect(missing.message).toMatch(/Linked file not found: missing\.wgsl/);
+
+			// 6. Circular #include diagnostic via advanced.link (a.wgsl -> b.wgsl -> a.wgsl)
+			const cycleA = writeFixture('a.wgsl', '#include "b.wgsl"\nfn fa() {}\n');
+			const cycleB = writeFixture(
+				'b.wgsl',
+				'fn fb() {}\n// cycle next\n#include "a.wgsl"\n',
+			);
+			let cycleErr: unknown;
+			try {
+				advanced.link([cycleA]);
+			} catch (err) {
+				cycleErr = err;
+			}
+			expect(cycleErr).toBeInstanceOf(WgslPlusError);
+			const cycle = cycleErr as WgslPlusError;
+			expect(cycle.file).toBe(cycleB);
+			expect(cycle.line).toBe(3);
+			expect(cycle.message).toMatch(
+				/Circular dependency detected: .*a\.wgsl -> b\.wgsl -> a\.wgsl/,
+			);
 		} finally {
 			fs.rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+});
+
+describe('Documentation viewer integration (HTML, TS entrypoint, CSS & module isolation)', () => {
+	test('real docs/structure.md renders complete sidebar, pager, and resolves hash routes accurately', () => {
+		const rawStructure = fs.readFileSync(
+			path.join(DOCS_DIR, 'structure.md'),
+			'utf-8',
+		);
+		const realStructure = parseDocsStructure(rawStructure);
+
+		const sidebarHtml = renderDocsSidebar(realStructure, 'error-line-mapping');
+		expect(sidebarHtml).toContain(
+			'<h2 class="docs-sidebar-heading">Getting Started</h2>',
+		);
+		expect(sidebarHtml).toContain(
+			'<h2 class="docs-sidebar-heading">Language &amp; Pipeline</h2>',
+		);
+		expect(sidebarHtml).toContain(
+			'<h2 class="docs-sidebar-heading">Reference</h2>',
+		);
+		for (const entry of realStructure.entries) {
+			expect(sidebarHtml).toContain(`href="#${entry.slug}"`);
+		}
+		expect(sidebarHtml).not.toContain('href="/');
+		expect(sidebarHtml.match(/aria-current="page"/g) ?? []).toHaveLength(1);
+		expect(sidebarHtml).toContain(
+			'<a class="docs-sidebar-link is-active" href="#error-line-mapping" aria-current="page">Error &amp; Line Mapping</a>',
+		);
+
+		const firstPager = renderDocsPager(realStructure, 'introduction');
+		expect(firstPager).not.toContain('docs-pager-prev');
+		expect(firstPager).toContain('docs-pager-next');
+		expect(firstPager).toContain('href="#installation"');
+		expect(firstPager).not.toContain('href="/');
+
+		const middlePager = renderDocsPager(realStructure, 'transforms');
+		expect(middlePager).toContain('docs-pager-prev');
+		expect(middlePager).toContain('href="#multi-format-output"');
+		expect(middlePager).toContain('docs-pager-next');
+		expect(middlePager).toContain('href="#error-line-mapping"');
+		expect(middlePager).not.toContain('href="/');
+
+		const lastPager = renderDocsPager(realStructure, 'limitations');
+		expect(lastPager).toContain('docs-pager-prev');
+		expect(lastPager).toContain('href="#cli-and-api"');
+		expect(lastPager).not.toContain('docs-pager-next');
+		expect(lastPager).not.toContain('href="/');
+
+		expect(resolveDocRoute('', realStructure)).toEqual({
+			kind: 'page',
+			entry: realStructure.entries[0],
+		});
+		expect(resolveDocRoute('#', realStructure)).toEqual({
+			kind: 'page',
+			entry: realStructure.entries[0],
+		});
+		expect(resolveDocRoute('#transforms', realStructure)).toEqual({
+			kind: 'page',
+			entry: realStructure.entries[6],
+		});
+		expect(resolveDocRoute('#CLI-AND-API', realStructure)).toEqual({
+			kind: 'page',
+			entry: realStructure.entries[8],
+		});
+		expect(resolveDocRoute('#cli-and-api.md', realStructure)).toEqual({
+			kind: 'page',
+			entry: realStructure.entries[8],
+		});
+		expect(resolveDocRoute('#./cli-and-api.md', realStructure)).toEqual({
+			kind: 'page',
+			entry: realStructure.entries[8],
+		});
+		expect(resolveDocRoute('#error-line-mapping/wgslpluserror', realStructure)).toEqual({
+			kind: 'page',
+			entry: realStructure.entries[7],
+			anchor: 'wgslpluserror',
+		});
+
+		for (const rejected of [
+			'#nonexistent',
+			'#roadmap/website-spec',
+			'#../escape',
+			'#/abs',
+		]) {
+			expect(resolveDocRoute(rejected, realStructure).kind).toBe('unknown');
+		}
+	});
+
+	test('site/documentation.html wires ./documentation.ts and preserves accessibility and layout contracts', () => {
+		const html = fs.readFileSync(
+			path.join(SITE_DIR, 'documentation.html'),
+			'utf-8',
+		);
+
+		expect(html).toContain('<script type="module" src="./documentation.ts"></script>');
+		expect(html).not.toContain('./scripts/chrome-entry.ts');
+		expect(html).toContain('<link rel="stylesheet" href="./styles/site-base.css" />');
+		expect(html).toContain(
+			'<link rel="stylesheet" href="./styles/docs-content-styles.css" />',
+		);
+		expect(html).not.toMatch(/\b(?:href|src)="\//);
+
+		expect(html).toContain('<html lang="en">');
+		expect(html).toContain('<body data-page="docs">');
+		expect(html).toContain('<a class="skip-link" href="#main-content">');
+		expect(html).toContain('<main id="main-content" class="docs-layout">');
+		expect(html.match(/aria-current="page"/g) ?? []).toHaveLength(1);
+		expect(html).toMatch(
+			/<a[^>]*href="documentation\.html"[^>]*aria-current="page"[^>]*>/,
+		);
+
+		expect(html).toContain('id="docs-sidebar-toggle"');
+		expect(html).toContain('class="docs-sidebar-toggle"');
+		expect(html).toContain('type="button"');
+		expect(html).toContain('aria-expanded="false"');
+		expect(html).toContain('aria-controls="docs-sidebar"');
+
+		expect(html).toContain(
+			'<aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation"></aside>',
+		);
+		expect(html).toContain(
+			'<article id="docs-content" class="docs-content" aria-live="polite">',
+		);
+	});
+
+	test('site/styles/docs-content-styles.css defines responsive collapsible sidebar, callouts, syntax tokens, and layout polish', () => {
+		const css = fs.readFileSync(
+			path.join(SITE_DIR, 'styles', 'docs-content-styles.css'),
+			'utf-8',
+		);
+
+		const mediaIndex = css.indexOf('@media (max-width: 768px)');
+		expect(mediaIndex).toBeGreaterThan(-1);
+		const mobileBlock = css.slice(mediaIndex);
+		expect(mobileBlock).toMatch(/\.docs-mobile-bar\s*\{[^}]*display:\s*flex;/);
+		expect(mobileBlock).toMatch(/\.docs-sidebar\s*\{[^}]*display:\s*none;/);
+		expect(mobileBlock).toMatch(/\.docs-sidebar\.is-open\s*\{[^}]*display:\s*block;/);
+		expect(mobileBlock).toMatch(/\.docs-sidebar-link\s*\{[^}]*min-height:\s*44px;/);
+		expect(css).toMatch(/\.docs-sidebar-toggle\s*\{[^}]*min-height:\s*44px;/);
+
+		for (const calloutSelector of [
+			'.callout',
+			'.callout-note',
+			'.callout-warning',
+			'.callout-danger',
+			'.callout-title',
+		]) {
+			expect(css).toContain(calloutSelector);
+		}
+
+		for (const tokenClass of [
+			'.tok-comment',
+			'.tok-directive',
+			'.tok-attr',
+			'.tok-keyword',
+			'.tok-type',
+			'.tok-string',
+			'.tok-number',
+			'.tok-flag',
+		]) {
+			expect(css).toContain(tokenClass);
+		}
+
+		expect(css).toContain('scroll-margin-top: calc(var(--nav-height) + 1rem);');
+		expect(css).toContain('.docs-pager');
+		expect(css).toContain('.docs-pager-prev');
+		expect(css).toContain('.docs-pager-next');
+		expect(css).toContain('.docs-not-found');
+		expect(css).toContain('.docs-content hr');
+		expect(css).toMatch(/\.docs-content pre[\s\S]*?overflow-x:\s*auto;/);
+		expect(css).toMatch(/\.docs-content table\s*\{[^}]*overflow-x:\s*auto;/);
+	});
+
+	test('site/documentation.ts satisfies viewer entrypoint contract without being imported in Jest', () => {
+		const source = fs.readFileSync(
+			path.join(SITE_DIR, 'documentation.ts'),
+			'utf-8',
+		);
+
+		expect(source).toContain("mountChrome('docs', document)");
+		expect(source).toContain("import structureMarkdown from '../docs/structure.md?raw';");
+		expect(source).toContain("import.meta.glob<string>('../docs/*.md',");
+		expect(source).toContain("query: '?raw'");
+		expect(source).toContain('eager: true');
+		expect(source).toContain("import: 'default'");
+
+		expect(source).toContain("lower === 'structure.md'");
+		expect(source).toContain("lower === 'roadmap/website-spec.md'");
+		expect(source).toContain("lower.endsWith('website-spec.md')");
+		expect(source).toContain("normalized.startsWith('/')");
+		expect(source).toContain("normalized.includes('..')");
+
+		expect(source).toContain("window.addEventListener('hashchange'");
+		expect(source).toMatch(/getElementById\(\s*'docs-sidebar-toggle'/);
+		expect(source).toContain("setAttribute('aria-expanded'");
+		expect(source).toContain("target.closest('a')");
+		expect(source).toContain("event.key === 'Escape'");
+		expect(source).toContain('toggleBtn?.focus()');
+
+		expect(source).toContain('class="docs-not-found"');
+		expect(source).toContain('escapeHtml(');
+		expect(source).toContain('href="#${escapeHtml(fallbackSlug)}"');
+		expect(source).not.toContain('href="/');
+		expect(source).toContain("route.rawSlug === 'main-content'");
+		expect(source).toContain('findHeadingInContent(');
+		expect(source).toContain('document.title =');
+	});
+
+	test('browser modules stay free of Node built-ins and Node-only src/ imports, and site/utils/ stays free of Vite syntax', () => {
+		const browserModules = [
+			'utils/highlight.ts',
+			'utils/markdown.ts',
+			'utils/docs-structure.ts',
+			'components/chrome.ts',
+			'documentation.ts',
+		];
+
+		const forbiddenImportPatterns = [
+			/from\s+['"](?:node:)?(?:fs|path|os|child_process|crypto|http|https|url)['"]/,
+			/require\(\s*['"](?:node:)?(?:fs|path|os|child_process|crypto|http|https|url)['"]\s*\)/,
+			/from\s+['"][^'"]*src\/(?:index|advanced|compile|tools\/link|tools\/generate-output)(?:\.[jt]s)?['"]/,
+		];
+
+		for (const relPath of browserModules) {
+			const content = fs.readFileSync(path.join(SITE_DIR, relPath), 'utf-8');
+			for (const pattern of forbiddenImportPatterns) {
+				expect({ relPath, matched: pattern.test(content) }).toEqual({
+					relPath,
+					matched: false,
+				});
+			}
+		}
+
+		const utilModules = [
+			'utils/highlight.ts',
+			'utils/markdown.ts',
+			'utils/docs-structure.ts',
+		];
+		for (const relPath of utilModules) {
+			const content = fs.readFileSync(path.join(SITE_DIR, relPath), 'utf-8');
+			expect(content).not.toContain('import.meta.glob');
+			expect(content).not.toContain('?raw');
 		}
 	});
 });
