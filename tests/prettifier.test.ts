@@ -231,4 +231,76 @@ describe('WGSL Prettifier', () => {
         ].join('\n');
         expect(prettify(input)).toBe(expected);
     });
+
+    it('formats stacked top-level function attributes and nested generic return types', () => {
+        const input = '@compute @workgroup_size(64) fn main()->array<vec4<f32>,2>{return data;}';
+        const expected = [
+            '@compute @workgroup_size(64)',
+            'fn main() -> array<vec4<f32>, 2> {',
+            '    return data;',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('distinguishes comparisons with < and > from nested generic types', () => {
+        const input = 'var items:array<vec3<f32>,4>;if(a<b&&c>d){return;}';
+        const expected = [
+            'var items: array<vec3<f32>, 4>;',
+            'if(a < b && c > d) {',
+            '    return;',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('keeps postfix decrement attached while spacing binary subtraction', () => {
+        const input = 'for(var i=10;i>0;i--){let diff=a-b;}';
+        const expected = [
+            'for(var i = 10; i > 0; i--) {',
+            '    let diff = a - b;',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('preserves inline comments across braces, commas, semicolons, and struct fields', () => {
+        const input = [
+            'struct Pair { // start',
+            '    a: i32, // first',
+            '    b: f32 // last',
+            '};',
+            'fn f() {',
+            '    let x = 1; // inline',
+            '    // standalone',
+            '}'
+        ].join('\n');
+        const expected = [
+            'struct Pair { // start',
+            '    a: i32, // first',
+            '    b: f32 // last',
+            '};',
+            'fn f() {',
+            '    let x = 1; // inline',
+            '    // standalone',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('preserves multiple and CRLF blank lines and resets struct state without trailing semicolon', () => {
+        const input = 'struct S {\r\n    a: i32,\r\n    b: f32\r\n}\r\n\r\n\r\nfn f() {\r\n    let v = vec2<f32>(1.0, 2.0);\r\n}';
+        const expected = [
+            'struct S {',
+            '    a: i32,',
+            '    b: f32',
+            '}',
+            '',
+            '',
+            'fn f() {',
+            '    let v = vec2<f32>(1.0, 2.0);',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
 });
