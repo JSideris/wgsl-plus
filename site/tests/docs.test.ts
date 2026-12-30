@@ -1,7 +1,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { advanced } from '../../src/index';
+import { advanced, compile, WgslPlusError } from '../../src/index';
 import {
 	escapeHtml,
 	highlightCode,
@@ -858,6 +858,385 @@ describe('Phase 2 documentation pages (first 5 docs)', () => {
 			expect(linked.indexOf('fn stage_b')).toBeLessThan(
 				linked.indexOf('fn fs_main'),
 			);
+		} finally {
+			fs.rmSync(tempDir, { recursive: true, force: true });
+		}
+	});
+});
+
+function extractHeadingIds(html: string): Set<string> {
+	const ids = new Set<string>();
+	const regex = /<h[1-6]\s+id="([^"]+)"/g;
+	let match: RegExpExecArray | null;
+	while ((match = regex.exec(html)) !== null) {
+		ids.add(match[1]);
+	}
+	return ids;
+}
+
+describe('Phase 3 documentation pages, docs/structure.md & llms.txt integration', () => {
+	test('docs/structure.md parses into the exact 3 sections and 10 ordered entries and excludes website-spec.md', () => {
+		const structurePath = path.join(DOCS_DIR, 'structure.md');
+		expect(fs.existsSync(structurePath)).toBe(true);
+
+		const raw = fs.readFileSync(structurePath, 'utf-8');
+		expect(raw.toLowerCase()).not.toContain('website-spec.md');
+
+		const structure = parseDocsStructure(raw);
+		expect(structure.title).toBe('Documentation Structure: wgsl-plus');
+		expect(structure.sections.map((s) => s.title)).toEqual([
+			'Getting Started',
+			'Language & Pipeline',
+			'Reference',
+		]);
+		expect(structure.entries.map((e) => e.file)).toEqual([
+			'introduction.md',
+			'installation.md',
+			'ai-agent-docs.md',
+			'preprocessor-directives.md',
+			'include-linker.md',
+			'multi-format-output.md',
+			'transforms.md',
+			'error-line-mapping.md',
+			'cli-and-api.md',
+			'limitations.md',
+		]);
+		expect(
+			structure.entries.some((e) => e.file.includes('website-spec')),
+		).toBe(false);
+	});
+
+	test('scripts/generate-llms-txt.js emits all 10 docs in structure.md order and excludes website-spec.md', () => {
+		// eslint-disable-next-line @typescript-eslint/no-require-imports
+		const { generateLlmsTxt } = require('../../scripts/generate-llms-txt.js') as {
+			generateLlmsTxt: (repoRoot?: string) => {
+				llmsTxtPath: string;
+				llmsFullTxtPath: string;
+				docCount: number;
+			};
+		};
+
+		const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'wgsl-plus-llms-'));
+		try {
+			fs.copyFileSync(
+				path.join(REPO_ROOT, 'package.json'),
+				path.join(tempRoot, 'package.json'),
+			);
+			fs.cpSync(DOCS_DIR, path.join(tempRoot, 'docs'), { recursive: true });
+
+			const result = generateLlmsTxt(tempRoot);
+			expect(result.docCount).toBe(10);
+
+			const llmsTxt = fs.readFileSync(result.llmsTxtPath, 'utf-8');
+			const llmsFullTxt = fs.readFileSync(result.llmsFullTxtPath, 'utf-8');
+
+			expect(llmsTxt).toContain('## Documentation Sections');
+			expect(llmsTxt.toLowerCase()).not.toContain('website-spec');
+			expect(llmsFullTxt.toLowerCase()).not.toContain('website-spec.md');
+
+			const expectedSlugs = [
+				'introduction',
+				'installation',
+				'ai-agent-docs',
+				'preprocessor-directives',
+				'include-linker',
+				'multi-format-output',
+				'transforms',
+				'error-line-mapping',
+				'cli-and-api',
+				'limitations',
+			];
+
+			let lastIdx = -1;
+			for (const slug of expectedSlugs) {
+				const token = `(documentation.html#${slug})`;
+				const idx = llmsTxt.indexOf(token);
+				expect(idx).toBeGreaterThan(lastIdx);
+				lastIdx = idx;
+
+				expect(llmsFullTxt).toContain(`<!-- Source: docs/${slug}.md -->`);
+			}
+
+			const llmsLinks = extractMarkdownLinks(llmsTxt);
+			for (const href of llmsLinks) {
+				if (!/^https?:\/\//i.test(href)) {
+					expect(href.startsWith('/')).toBe(false);
+				}
+			}
+		} finally {
+			fs.rmSync(tempRoot, { recursive: true, force: true });
+		}
+	});
+
+	test('all 10 docs render safely, preserve WGSL generics and snake_case, and have valid relative links and anchors', () => {
+		const structure = parseDocsStructure(
+			fs.readFileSync(path.join(DOCS_DIR, 'structure.md'), 'utf-8'),
+		);
+		const validFiles = new Set(structure.entries.map((e) => e.file));
+		const renderedByFile = new Map<string, string>();
+		const headingsByFile = new Map<string, Set<string>>();
+
+		for (const entry of structure.entries) {
+			const filePath = path.join(DOCS_DIR, entry.file);
+			expect(fs.existsSync(filePath)).toBe(true);
+
+			const content = fs.readFileSync(filePath, 'utf-8');
+			expect(content.trim().length).toBeGreaterThan(0);
+			expect(content.toLowerCase()).not.toContain('website-spec.md');
+
+			const html = renderMarkdown(content);
+			expect(html).toMatch(/<h1 id="[^"]+">/);
+			expect(html).not.toContain('<script');
+			expect(html).not.toContain('<span class="unsafe-link">');
+			expect(html).not.toContain('<em>proj');
+			expect(html).not.toContain('<em>main');
+
+			renderedByFile.set(entry.file, html);
+			headingsByFile.set(entry.file, extractHeadingIds(html));
+		}
+
+		// Verify WGSL generic preservation in Phase 3 docs
+		const outputHtml = renderedByFile.get('multi-format-output.md') ?? '';
+		expect(outputHtml).toContain(
+			'<span class="tok-type">vec3</span>&lt;<span class="tok-type">f32</span>&gt;',
+		);
+		const transformsHtml = renderedByFile.get('transforms.md') ?? '';
+		expect(transformsHtml).toContain(
+			'<span class="tok-type">vec4</span>&lt;<span class="tok-type">f32</span>&gt;',
+		);
+		expect(transformsHtml).toContain('vec3&lt;f32&gt;');
+
+		// Verify all links across all 10 docs (including anchored .md#anchor targets)
+		for (const entry of structure.entries) {
+			const content = fs.readFileSync(path.join(DOCS_DIR, entry.file), 'utf-8');
+			const hrefs = extractMarkdownLinks(content);
+
+			for (const href of hrefs) {
+				const rewritten = rewriteMarkdownHref(href);
+				expect({ file: entry.file, href, safe: rewritten.safe }).toEqual({
+					file: entry.file,
+					href,
+					safe: true,
+				});
+
+				if (rewritten.external) {
+					continue;
+				}
+
+				expect({ file: entry.file, href, startsWithSlash: href.startsWith('/') }).toEqual({
+					file: entry.file,
+					href,
+					startsWithSlash: false,
+				});
+				expect(rewritten.href.startsWith('/')).toBe(false);
+
+				const hashIndex = href.indexOf('#');
+				const rawTarget = hashIndex === -1 ? href : href.slice(0, hashIndex);
+				const anchor = hashIndex === -1 ? undefined : href.slice(hashIndex + 1);
+				const normalizedTarget = rawTarget.replace(/^\.\//, '');
+
+				if (normalizedTarget.endsWith('.md')) {
+					expect(validFiles.has(normalizedTarget)).toBe(true);
+					if (anchor) {
+						const targetHeadings = headingsByFile.get(normalizedTarget);
+						expect(targetHeadings?.has(anchor)).toBe(true);
+					}
+				}
+			}
+		}
+	});
+
+	test('verifies factual coverage across all 5 Phase 3 docs', () => {
+		const multiFormat = fs.readFileSync(
+			path.join(DOCS_DIR, 'multi-format-output.md'),
+			'utf-8',
+		);
+		expect(multiFormat).toContain('.wgsl');
+		expect(multiFormat).toContain('.js');
+		expect(multiFormat).toContain('.ts');
+		expect(multiFormat).toContain('export default');
+		expect(multiFormat).toContain('module.exports');
+		expect(multiFormat).toContain('\\\\');
+		expect(multiFormat).toContain('\\`');
+		expect(multiFormat).toContain('\\${');
+		expect(multiFormat).toContain('Export type should not be specified for non-js outputs');
+		expect(multiFormat).toContain('outputPath');
+
+		const transforms = fs.readFileSync(
+			path.join(DOCS_DIR, 'transforms.md'),
+			'utf-8',
+		);
+		expect(transforms).toContain('Only one of obfuscate, minify, prettify can be used');
+		expect(transforms).toContain('minify');
+		expect(transforms).toContain('prettify');
+		expect(transforms).toContain('obfuscate');
+		expect(transforms).toContain('#binding');
+		expect(transforms).toContain('#entrypoint');
+		expect(transforms).toContain('"main"');
+		expect(transforms).toContain('//#!binding');
+		expect(transforms).toContain('5 non-critical');
+		expect(transforms).toContain('4,680');
+		expect(transforms).toContain('yz');
+		expect(transforms).toContain('xyz');
+		expect(transforms).toContain('rba');
+
+		const errorMapping = fs.readFileSync(
+			path.join(DOCS_DIR, 'error-line-mapping.md'),
+			'utf-8',
+		);
+		expect(errorMapping).toContain('WgslPlusError');
+		expect(errorMapping).toContain('WgslPlusErrorLocation');
+		expect(errorMapping).toContain('SourceOrigin');
+		expect(errorMapping).toContain('columnsUnmapped');
+		expect(errorMapping).toContain('CRLF');
+		expect(errorMapping).toContain('<file>:<line>:<column>: <message>');
+		const errorMappingHtml = renderMarkdown(errorMapping);
+		expect(errorMappingHtml).toContain('<h2 id="wgslpluserror">WgslPlusError</h2>');
+
+		const cliAndApi = fs.readFileSync(
+			path.join(DOCS_DIR, 'cli-and-api.md'),
+			'utf-8',
+		);
+		expect(cliAndApi).toContain('1.1.0');
+		for (const flag of [
+			'-o, --output',
+			'-t, --export-type',
+			'-b, --obfuscate',
+			'-m, --minify',
+			'-p, --prettify',
+			'-V, --version',
+			'-h, --help',
+		]) {
+			expect(cliAndApi).toContain(flag);
+		}
+		expect(cliAndApi).toContain('process.exit(1)');
+		for (const sym of [
+			'compile',
+			'advanced',
+			'WgslPlusError',
+			'CompileOptions',
+			'CompileResult',
+			'ExportType',
+			'OutputFormat',
+			'AdvancedApi',
+			'WgslPlusErrorLocation',
+		]) {
+			expect(cliAndApi).toContain(sym);
+		}
+
+		const limitations = fs.readFileSync(
+			path.join(DOCS_DIR, 'limitations.md'),
+			'utf-8',
+		);
+		expect(limitations).toContain('1.1.0');
+		expect(limitations).toContain('1.0.1');
+		expect(limitations).toContain('#pragma');
+		expect(limitations).toContain('#error');
+		expect(limitations).toContain('5 non-critical');
+		expect(limitations).toContain('4,680');
+		expect(limitations).toContain('Copyright (c) 2025 Joshua Sideris');
+		expect(limitations).toContain('ask permission');
+		expect(limitations).toContain('simple-compute-shaders');
+		expect(renderMarkdown(limitations)).toContain('callout-warning');
+	});
+
+	test('live library behavior matches documented multi-format, transform, and WgslPlusError semantics', () => {
+		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgsl-plus-docs-phase3-'));
+		try {
+			const writeFixture = (name: string, content: string): string => {
+				const target = path.join(tempDir, name);
+				fs.mkdirSync(path.dirname(target), { recursive: true });
+				fs.writeFileSync(target, content);
+				return target;
+			};
+
+			// 1. Multi-format output & template-literal escaping
+			const escapeInput = writeFixture(
+				'escape.wgsl',
+				'// Path: C:\\shaders\\note — `template` ${value}\nfn main() -> vec3<f32> {\n  return vec3<f32>(1.0, 0.5, 0.0);\n}\n',
+			);
+			const wgslOut = compile({ input: escapeInput });
+			expect(wgslOut.outputPath).toBeUndefined();
+			expect(wgslOut.code).toContain('C:\\shaders\\note');
+
+			const jsEsm = compile({ input: escapeInput, format: 'js' });
+			expect(jsEsm.code.startsWith('export default `')).toBe(true);
+			expect(jsEsm.code).toContain('C:\\\\shaders\\\\note');
+			expect(jsEsm.code).toContain('\\`template\\`');
+			expect(jsEsm.code).toContain('\\${value}');
+
+			const jsCjs = compile({ input: escapeInput, format: 'js', exportType: 'commonjs' });
+			expect(jsCjs.code.startsWith('module.exports = `')).toBe(true);
+
+			const tsPath = path.join(tempDir, 'nested', 'out.ts');
+			const tsDisk = compile({ input: escapeInput, output: tsPath });
+			expect(tsDisk.outputPath).toBe(path.resolve(tsPath));
+			expect(fs.existsSync(tsPath)).toBe(true);
+			expect(tsDisk.code.startsWith('export default `')).toBe(true);
+
+			expect(() =>
+				compile({ input: escapeInput, format: 'ts', exportType: 'esm' }),
+			).toThrow('Export type should not be specified for non-js outputs');
+			expect(() =>
+				compile({ input: escapeInput, format: 'wgsl', exportType: 'commonjs' }),
+			).toThrow('Export type should not be specified for non-js outputs');
+
+			// 2. Transform mutual exclusion, #binding/#entrypoint under obfuscate vs stripped without obfuscate
+			expect(() =>
+				compile({ input: escapeInput, minify: true, prettify: true }),
+			).toThrow('Only one of obfuscate, minify, prettify can be used');
+
+			const obfInput = writeFixture(
+				'obf.wgsl',
+				[
+					'#binding "uniforms"',
+					'#entrypoint "vs_main"',
+					'struct CameraData {',
+					'  view_proj: mat4x4<f32>,',
+					'  tint: vec4<f32>,',
+					'};',
+					'@group(0) @binding(0) var<uniform> uniforms: CameraData;',
+					'@vertex',
+					'fn vs_main(@location(0) pos: vec3<f32>) -> @builtin(position) vec4<f32> {',
+					'  return uniforms.view_proj * vec4<f32>(pos, 1.0);',
+					'}',
+				].join('\n'),
+			);
+			const obfOut = compile({ input: obfInput, obfuscate: true });
+			expect(obfOut.code).toMatch(/^\/\/#!binding uniforms _[0-9a-z]+\n/);
+			expect(obfOut.code).toContain('fn vs_main(');
+
+			const plainOut = compile({ input: obfInput });
+			expect(plainOut.code).not.toContain('#binding');
+			expect(plainOut.code).not.toContain('#entrypoint');
+
+			const defaultMainInput = writeFixture(
+				'default-main.wgsl',
+				'fn main() -> f32 { let helper = 1.0; return helper; }\n',
+			);
+			const defaultMainObf = compile({ input: defaultMainInput, obfuscate: true });
+			expect(defaultMainObf.code).toContain('fn main(');
+
+			// 3. WgslPlusError with columnsUnmapped on macro-expanded line & no disk write on failure
+			const errHelper = writeFixture(
+				'err-helper.wgsl',
+				'#define WIDTH 800\nlet x = WIDTH; $\n',
+			);
+			const errRoot = writeFixture('err-root.wgsl', '#include "err-helper.wgsl"\n');
+			const neverWritten = path.join(tempDir, 'should-not-exist', 'out.wgsl');
+
+			let caught: unknown;
+			try {
+				compile({ input: errRoot, output: neverWritten, minify: true });
+			} catch (err) {
+				caught = err;
+			}
+			expect(caught).toBeInstanceOf(WgslPlusError);
+			const wgslErr = caught as WgslPlusError;
+			expect(wgslErr.file).toBe(errHelper);
+			expect(wgslErr.line).toBe(2);
+			expect(wgslErr.column).toBeUndefined();
+			expect(fs.existsSync(neverWritten)).toBe(false);
 		} finally {
 			fs.rmSync(tempDir, { recursive: true, force: true });
 		}
