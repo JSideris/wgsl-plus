@@ -1,3 +1,7 @@
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { advanced } from '../../src/index';
 import {
 	escapeHtml,
 	highlightCode,
@@ -487,5 +491,375 @@ describe('Docs structure, sidebar, pager & hash router (site/utils/docs-structur
 		expect(last).not.toContain('docs-pager-next');
 
 		expect(renderDocsPager(structure, 'nonexistent')).toBe('');
+	});
+});
+
+const REPO_ROOT = path.resolve(__dirname, '..', '..');
+const DOCS_DIR = path.join(REPO_ROOT, 'docs');
+
+const PHASE2_DOCS = [
+	'introduction.md',
+	'installation.md',
+	'ai-agent-docs.md',
+	'preprocessor-directives.md',
+	'include-linker.md',
+] as const;
+
+const CANONICAL_DOC_FILES = new Set<string>([
+	'introduction.md',
+	'installation.md',
+	'ai-agent-docs.md',
+	'preprocessor-directives.md',
+	'include-linker.md',
+	'multi-format-output.md',
+	'transforms.md',
+	'error-line-mapping.md',
+	'cli-and-api.md',
+	'limitations.md',
+]);
+
+function stripFencedCodeBlocks(markdown: string): string {
+	const lines = markdown.split(/\r?\n/);
+	const out: string[] = [];
+	let inFence = false;
+	let fenceChar = '';
+
+	for (const line of lines) {
+		const trimmed = line.trim();
+		if (!inFence) {
+			const openMatch = trimmed.match(/^(`{3,}|~{3,})/);
+			if (openMatch) {
+				inFence = true;
+				fenceChar = openMatch[1][0];
+				continue;
+			}
+			out.push(line);
+		} else if (trimmed.startsWith(fenceChar.repeat(3))) {
+			inFence = false;
+			fenceChar = '';
+		}
+	}
+
+	return out.join('\n');
+}
+
+function extractMarkdownLinks(markdown: string): string[] {
+	const prose = stripFencedCodeBlocks(markdown);
+	const hrefs: string[] = [];
+	const linkRegex = /\[[^\]]+\]\(([^)]+)\)/g;
+	let match: RegExpExecArray | null;
+	while ((match = linkRegex.exec(prose)) !== null) {
+		hrefs.push(match[1].trim());
+	}
+	return hrefs;
+}
+
+function countOccurrences(haystack: string, needle: string): number {
+	let count = 0;
+	let index = 0;
+	while (true) {
+		const found = haystack.indexOf(needle, index);
+		if (found === -1) {
+			return count;
+		}
+		count += 1;
+		index = found + needle.length;
+	}
+}
+
+describe('Phase 2 documentation pages (first 5 docs)', () => {
+	test('all 5 docs exist, are non-empty, and render safely with preserved WGSL generics and snake_case identifiers', () => {
+		for (const file of PHASE2_DOCS) {
+			const filePath = path.join(DOCS_DIR, file);
+			expect(fs.existsSync(filePath)).toBe(true);
+
+			const content = fs.readFileSync(filePath, 'utf-8');
+			expect(content.trim().length).toBeGreaterThan(0);
+
+			const html = renderMarkdown(content);
+			expect(html).toMatch(/<h1 id="[^"]+">/);
+			expect(html).not.toContain('<script');
+			expect(html).not.toContain('<span class="unsafe-link">');
+			expect(html).not.toContain('<em>QUALITY');
+			expect(html).not.toContain('<em>LIGHTS');
+			expect(html).not.toContain('<em>NORMAL');
+			expect(html).not.toContain('<em>main');
+			expect(html).not.toContain('<em>helper');
+		}
+
+		const introHtml = renderMarkdown(
+			fs.readFileSync(path.join(DOCS_DIR, 'introduction.md'), 'utf-8'),
+		);
+		expect(introHtml).toContain(
+			'<span class="tok-type">vec4</span>&lt;<span class="tok-type">f32</span>&gt;',
+		);
+		expect(introHtml).toContain(
+			'<span class="tok-type">vec3</span>&lt;<span class="tok-type">f32</span>&gt;',
+		);
+
+		const prepHtml = renderMarkdown(
+			fs.readFileSync(path.join(DOCS_DIR, 'preprocessor-directives.md'), 'utf-8'),
+		);
+		expect(prepHtml).toContain(
+			'<span class="tok-type">vec3</span>&lt;<span class="tok-type">f32</span>&gt;',
+		);
+		expect(prepHtml).toContain(
+			'<span class="tok-type">vec4</span>&lt;<span class="tok-type">u32</span>&gt;',
+		);
+
+		const linkerHtml = renderMarkdown(
+			fs.readFileSync(path.join(DOCS_DIR, 'include-linker.md'), 'utf-8'),
+		);
+		expect(linkerHtml).toContain(
+			'<span class="tok-type">vec4</span>&lt;<span class="tok-type">f32</span>&gt;',
+		);
+	});
+
+	test('enforces relative internal links, valid canonical .md targets, and zero website-spec.md references', () => {
+		for (const file of PHASE2_DOCS) {
+			const content = fs.readFileSync(path.join(DOCS_DIR, file), 'utf-8');
+			expect(content.toLowerCase()).not.toContain('website-spec.md');
+
+			const hrefs = extractMarkdownLinks(content);
+			expect(hrefs.length).toBeGreaterThan(0);
+
+			for (const href of hrefs) {
+				const rewritten = rewriteMarkdownHref(href);
+				expect({ file, href, safe: rewritten.safe }).toEqual({
+					file,
+					href,
+					safe: true,
+				});
+
+				if (rewritten.external) {
+					continue;
+				}
+
+				expect({ file, href, startsWithSlash: href.startsWith('/') }).toEqual({
+					file,
+					href,
+					startsWithSlash: false,
+				});
+				expect(rewritten.href.startsWith('/')).toBe(false);
+
+				const [rawTarget] = href.split('#');
+				const normalizedTarget = rawTarget.replace(/^\.\//, '');
+				if (normalizedTarget.endsWith('.md')) {
+					expect(CANONICAL_DOC_FILES.has(normalizedTarget)).toBe(true);
+					expect(rewritten.href.startsWith('#')).toBe(true);
+				}
+			}
+		}
+	});
+
+	test('verifies factual coverage across all 5 Phase 2 docs', () => {
+		const intro = fs.readFileSync(path.join(DOCS_DIR, 'introduction.md'), 'utf-8');
+		expect(intro).toContain('1.1.0');
+		expect(intro).toContain('linkWithOrigins');
+		expect(intro).toContain('preprocessWgslWithOrigins');
+		expect(intro).toContain('generateOutput');
+		expect(intro).toContain('(installation.md)');
+		expect(intro).toContain('(preprocessor-directives.md)');
+		expect(intro).toContain('(cli-and-api.md)');
+		expect(intro).toContain('(showcase.html)');
+
+		const install = fs.readFileSync(path.join(DOCS_DIR, 'installation.md'), 'utf-8');
+		expect(install).toContain('1.1.0');
+		expect(install).toContain('npm install -g wgsl-plus');
+		expect(install).toContain('npx wgsl-plus');
+		expect(install).toContain('npm install wgsl-plus');
+		expect(install).toContain('Node.js');
+		expect(install).toContain('`fs`');
+		expect(install).toContain('`path`');
+		expect(install).toContain('npm run build');
+		expect(install).toContain('npm link');
+		expect(install).toContain('npm test');
+		expect(install).toContain('wgsl-plus --help');
+
+		const aiDocs = fs.readFileSync(path.join(DOCS_DIR, 'ai-agent-docs.md'), 'utf-8');
+		expect(aiDocs).toContain('(llms.txt)');
+		expect(aiDocs).toContain('(llms-full.txt)');
+		expect(aiDocs).toContain('https://jsideris.github.io/wgsl-plus/llms.txt');
+		expect(aiDocs).toContain('https://jsideris.github.io/wgsl-plus/llms-full.txt');
+		expect(aiDocs).toContain('(index.html)');
+		expect(aiDocs).toContain('(documentation.html)');
+		expect(aiDocs).toContain('(showcase.html)');
+		expect(aiDocs).toContain('(benchmarks.html)');
+		const aiDocsHtml = renderMarkdown(aiDocs);
+		expect(aiDocsHtml).toContain('callout-warning');
+		expect(aiDocsHtml).toContain('/llms.txt');
+
+		const prep = fs.readFileSync(
+			path.join(DOCS_DIR, 'preprocessor-directives.md'),
+			'utf-8',
+		);
+		for (const directive of [
+			'#include',
+			'#define',
+			'#undef',
+			'#ifdef',
+			'#ifndef',
+			'#if',
+			'#elif',
+			'#else',
+			'#endif',
+			'#binding',
+			'#entrypoint',
+		]) {
+			expect(prep).toContain(directive);
+		}
+		expect(prep).toContain('defined(');
+		expect(prep).toContain('65536');
+		expect(prep).toContain('#pragma');
+		expect(prep).toContain('#error');
+		const prepHtml = renderMarkdown(prep);
+		expect(prepHtml).toContain('callout-warning');
+
+		const linker = fs.readFileSync(path.join(DOCS_DIR, 'include-linker.md'), 'utf-8');
+		expect(linker).toContain('#include');
+		expect(linker).toContain('include-once');
+		expect(linker).toContain('#if 0');
+		expect(linker).toContain('Circular dependency detected');
+		expect(linker).toContain('Linked file not found');
+		expect(linker).toContain('collectLinkedSources');
+		expect(linker).toContain('realpathSync');
+		expect(linker).toMatch(/hard-link/i);
+	});
+
+	test('documented WGSL+ preprocessor examples match real advanced.preprocess output', () => {
+		const shadowExample = [
+			'#define SHADOW_QUALITY 2  // 0=off, 1=low, 2=high',
+			'',
+			'struct LightingConfig {',
+			'  #if SHADOW_QUALITY > 0',
+			'    shadowEnabled: bool,',
+			'    #if SHADOW_QUALITY > 1',
+			'      shadowResolution: f32,',
+			'      shadowCascades: u32,',
+			'    #endif',
+			'  #endif',
+			'  ambientIntensity: f32,',
+			'};',
+		].join('\n');
+		const shadowOut = advanced.preprocess(shadowExample);
+		expect(shadowOut).toContain('shadowEnabled: bool,');
+		expect(shadowOut).toContain('shadowResolution: f32,');
+		expect(shadowOut).toContain('shadowCascades: u32,');
+		expect(shadowOut).toContain('ambientIntensity: f32,');
+
+		const mobileExample = [
+			'#ifdef MOBILE',
+			'  #define MAX_LIGHTS 4',
+			'  #define WORKGROUP_SIZE 64',
+			'#else',
+			'  #define MAX_LIGHTS 16',
+			'  #define WORKGROUP_SIZE 128',
+			'#endif',
+			'',
+			'@compute @workgroup_size(WORKGROUP_SIZE)',
+			'fn compute_lighting() {',
+			'  let limit: u32 = MAX_LIGHTS;',
+			'}',
+		].join('\n');
+		const desktopOut = advanced.preprocess(mobileExample);
+		expect(desktopOut).toContain('@compute @workgroup_size(128)');
+		expect(desktopOut).toContain('let limit: u32 = 16;');
+
+		const mobileOut = advanced.preprocess(`#define MOBILE\n${mobileExample}`);
+		expect(mobileOut).toContain('@compute @workgroup_size(64)');
+		expect(mobileOut).toContain('let limit: u32 = 4;');
+
+		const variantExample = [
+			'#define VARIANT_NORMAL_MAPPING',
+			'#define VARIANT_SKINNING',
+			'',
+			'struct VertexInput {',
+			'  @location(0) position: vec3<f32>,',
+			'  @location(1) normal: vec3<f32>,',
+			'  #ifdef VARIANT_NORMAL_MAPPING',
+			'    @location(2) tangent: vec4<f32>,',
+			'    @location(3) texcoord: vec2<f32>,',
+			'  #else',
+			'    @location(2) texcoord: vec2<f32>,',
+			'  #endif',
+			'  #ifdef VARIANT_SKINNING',
+			'    @location(4) joints: vec4<u32>,',
+			'    @location(5) weights: vec4<f32>,',
+			'  #endif',
+			'};',
+			'#entrypoint "vs_main"',
+		].join('\n');
+		const variantOut = advanced.preprocess(variantExample);
+		expect(variantOut).toContain('@location(2) tangent: vec4<f32>,');
+		expect(variantOut).toContain('@location(3) texcoord: vec2<f32>,');
+		expect(variantOut).toContain('@location(4) joints: vec4<u32>,');
+		expect(variantOut).toContain('@location(5) weights: vec4<f32>,');
+		expect(variantOut).toContain('#entrypoint "vs_main"');
+
+		const macroExample = [
+			'#define WIDTH 800',
+			'#define MAX(a, b) ((a) > (b) ? (a) : (b))',
+			'#define FEATURE_A',
+			'',
+			'fn example(x: f32, y: f32) -> f32 {',
+			'  let w: i32 = WIDTH;',
+			'  let m: f32 = MAX(x, y);',
+			'  #undef WIDTH',
+			'  #if defined(FEATURE_A) && !defined(FEATURE_B)',
+			'    return m + f32(w);',
+			'  #endif',
+			'  return m;',
+			'}',
+		].join('\n');
+		const macroOut = advanced.preprocess(macroExample);
+		expect(macroOut).toContain('let w: i32 = 800;');
+		expect(macroOut).toContain('let m: f32 = ((x) > (y) ? (x) : (y));');
+		expect(macroOut).toContain('return m + f32(w);');
+	});
+
+	test('documented diamond include-once example matches real advanced.link behavior', () => {
+		const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'wgsl-plus-docs-link-'));
+		try {
+			const writeFixture = (name: string, content: string): string => {
+				const target = path.join(tempDir, name);
+				fs.writeFileSync(target, content);
+				return target;
+			};
+
+			writeFixture(
+				'common.wgsl',
+				'fn shared_helper(x: f32) -> f32 {\n  return x * 2.0;\n}\n',
+			);
+			writeFixture(
+				'a.wgsl',
+				'#include "common.wgsl"\nfn stage_a(x: f32) -> f32 {\n  return shared_helper(x) + 1.0;\n}\n',
+			);
+			writeFixture(
+				'b.wgsl',
+				'#include "common.wgsl"\nfn stage_b(x: f32) -> f32 {\n  return shared_helper(x) + 2.0;\n}\n',
+			);
+			const mainPath = writeFixture(
+				'main.wgsl',
+				'#include "a.wgsl"\n#include "b.wgsl"\n@fragment\nfn fs_main() -> @location(0) vec4<f32> {\n  let v = stage_a(1.0) + stage_b(1.0);\n  return vec4<f32>(v, 0.0, 0.0, 1.0);\n}\n',
+			);
+
+			const linked = advanced.link([mainPath]);
+			expect(countOccurrences(linked, 'fn shared_helper')).toBe(1);
+			expect(countOccurrences(linked, 'fn stage_a')).toBe(1);
+			expect(countOccurrences(linked, 'fn stage_b')).toBe(1);
+			expect(countOccurrences(linked, 'fn fs_main')).toBe(1);
+			expect(linked).not.toContain('#include');
+			expect(linked.indexOf('fn shared_helper')).toBeLessThan(
+				linked.indexOf('fn stage_a'),
+			);
+			expect(linked.indexOf('fn stage_a')).toBeLessThan(
+				linked.indexOf('fn stage_b'),
+			);
+			expect(linked.indexOf('fn stage_b')).toBeLessThan(
+				linked.indexOf('fn fs_main'),
+			);
+		} finally {
+			fs.rmSync(tempDir, { recursive: true, force: true });
+		}
 	});
 });
