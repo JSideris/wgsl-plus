@@ -73,9 +73,114 @@
 			</div>
 			<aside id="showcase-sidebar" class="showcase-sidebar" aria-label="Examples navigation"></aside>
 			<section id="showcase-main" class="showcase-main" aria-labelledby="showcase-title">
-				<div class="showcase-header-panel page-intro">
+				<div id="showcase-node-notice" class="showcase-node-notice" role="note">
+					<strong>Browser playground note:</strong>
+					The <code>wgsl-plus</code> CLI, <code>compile({ input, output })</code>, and
+					<code>advanced.link</code> are Node.js APIs that read and write files on disk.
+					This static playground runs <code>preprocessWgsl</code> and the browser-safe
+					transform modules (<code>minify</code>, <code>prettify</code>,
+					<code>obfuscate</code>) over virtual in-memory fixtures via the browser-side
+					<code>#include</code> linker.
+				</div>
+
+				<div id="showcase-not-found" class="showcase-not-found" hidden></div>
+
+				<div id="showcase-header-panel" class="showcase-header-panel page-intro">
+					<div class="showcase-meta">
+						<span id="showcase-category-badge" class="showcase-badge showcase-badge-category"></span>
+						<span id="showcase-mode-badge" class="showcase-badge showcase-badge-mode"></span>
+					</div>
 					<h1 id="showcase-title">Examples &amp; Playground</h1>
-					<p>Interactive WGSL+ examples will be mounted here.</p>
+					<div id="showcase-description" class="showcase-description">
+						<p>Select an example from the sidebar to run WGSL+ live in your browser.</p>
+					</div>
+				</div>
+
+				<div id="showcase-controls" class="showcase-controls" aria-label="Example controls">
+					<div id="showcase-dynamic-controls" class="showcase-dynamic-controls"></div>
+					<div class="showcase-actions">
+						<button type="button" id="showcase-reset" class="btn btn-secondary">Reset</button>
+						<button
+							type="button"
+							id="showcase-toggle-code"
+							class="btn btn-secondary"
+							aria-expanded="false"
+							aria-controls="showcase-code-panel"
+						>
+							Show code
+						</button>
+					</div>
+				</div>
+
+				<div id="showcase-metrics" class="showcase-metrics" aria-label="Execution metrics">
+					<div class="showcase-metric-item">
+						<span class="showcase-metric-label">Wall time</span>
+						<span id="metric-wall-time" class="showcase-metric-value">—</span>
+					</div>
+					<div class="showcase-metric-item">
+						<span class="showcase-metric-label">Input bytes</span>
+						<span id="metric-input-bytes" class="showcase-metric-value">—</span>
+					</div>
+					<div class="showcase-metric-item">
+						<span class="showcase-metric-label">Output bytes</span>
+						<span id="metric-output-bytes" class="showcase-metric-value">—</span>
+					</div>
+					<div class="showcase-metric-item">
+						<span class="showcase-metric-label">Lines</span>
+						<span id="metric-line-count" class="showcase-metric-value">—</span>
+					</div>
+				</div>
+
+				<div
+					id="showcase-transform-comparison"
+					class="showcase-transform-comparison"
+					aria-label="Transform size comparison"
+					hidden
+				></div>
+
+				<div id="showcase-panes" class="showcase-panes">
+					<div id="showcase-input-pane" class="showcase-pane showcase-pane-input">
+						<div class="showcase-pane-header">
+							<div
+								id="showcase-file-tabs"
+								class="showcase-file-tabs"
+								role="tablist"
+								aria-label="Virtual source files"
+							></div>
+						</div>
+						<pre
+							id="showcase-input-panel"
+							class="showcase-pane-body"
+							role="tabpanel"
+							tabindex="0"
+						><code id="showcase-input-code" class="language-wgsl"></code></pre>
+					</div>
+
+					<div id="showcase-output-pane" class="showcase-pane showcase-pane-output">
+						<div class="showcase-pane-header">
+							<span id="showcase-pipeline-label" class="showcase-pipeline-label"></span>
+							<span id="showcase-output-status" class="showcase-output-status"></span>
+						</div>
+						<div id="showcase-diagnostic-meta" class="showcase-diagnostic-meta" hidden></div>
+						<pre
+							id="showcase-output-panel"
+							class="showcase-pane-body"
+							aria-live="polite"
+							tabindex="0"
+						><code id="showcase-output-code" class="language-wgsl"></code></pre>
+					</div>
+				</div>
+
+				<div id="showcase-code-panel" class="showcase-code-panel" hidden>
+					<div class="showcase-code-header">
+						<span class="showcase-code-title">Node.js API &amp; Virtual Fixtures</span>
+						<button type="button" id="showcase-copy-code" class="copy-btn">Copy</button>
+						<span id="showcase-copy-status" class="sr-only" aria-live="polite"></span>
+					</div>
+					<pre
+						class="code-block showcase-code-pre"
+						tabindex="0"
+					><code id="showcase-code-content" class="language-ts"></code></pre>
 				</div>
 			</section>
 		</main>
@@ -129,6 +234,6 @@
 			</footer>
 		</div>
 
-		<script type="module" src="./scripts/chrome-entry.ts"></script>
+		<script type="module" src="./showcase.ts"></script>
 	</body>
 </html>
