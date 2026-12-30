@@ -5,6 +5,27 @@ const path = require('node:path');
 
 const EXCLUDED_DOC_PATHS = new Set(['roadmap/website-spec.md']);
 
+function isExcludedDocPath(docRelPath) {
+	if (!docRelPath || typeof docRelPath !== 'string') {
+		return true;
+	}
+	const normalized = docRelPath.replace(/\\/g, '/').replace(/^\.\//, '');
+	if (
+		!normalized ||
+		path.isAbsolute(docRelPath) ||
+		path.isAbsolute(normalized) ||
+		normalized.startsWith('/') ||
+		normalized.includes('..')
+	) {
+		return true;
+	}
+	const lower = normalized.toLowerCase();
+	return (
+		EXCLUDED_DOC_PATHS.has(lower) ||
+		lower.endsWith('website-spec.md')
+	);
+}
+
 /**
  * Parses `docs/structure.md` entries of the form:
  *   - `introduction.md`: Introduction
@@ -13,22 +34,18 @@ const EXCLUDED_DOC_PATHS = new Set(['roadmap/website-spec.md']);
 function parseStructureMarkdown(markdown) {
 	const entries = [];
 	const seen = new Set();
-	const lines = markdown.split(/\r?\n/);
+	const lines = markdown.split(/\r\n|\r|\n/);
 
 	for (const line of lines) {
 		const match = line.match(/^\s*-\s+`([^`]+\.md)`\s*:\s*(.+?)\s*$/);
 		if (!match) {
 			continue;
 		}
-		const rawFile = match[1].replace(/\\/g, '/').replace(/^\.\//, '');
+		const rawEntry = match[1].trim();
+		const rawFile = rawEntry.replace(/\\/g, '/').replace(/^\.\//, '');
 		const title = match[2].trim();
 
-		if (
-			rawFile.includes('..') ||
-			rawFile.startsWith('/') ||
-			EXCLUDED_DOC_PATHS.has(rawFile) ||
-			rawFile.endsWith('website-spec.md')
-		) {
+		if (isExcludedDocPath(rawEntry) || isExcludedDocPath(rawFile)) {
 			continue;
 		}
 
@@ -57,6 +74,9 @@ function generateLlmsTxt(repoRoot = path.resolve(__dirname, '..')) {
 		pkg.description ||
 		'A lightweight WGSL compiler with file linking, C-style preprocessing, and multi-format output for WebGPU shaders.';
 	const homepage = pkg.homepage || 'https://jsideris.github.io/wgsl-plus/';
+	const canonicalBase = homepage.endsWith('/') ? homepage : `${homepage}/`;
+	const canonicalLlmsUrl = `${canonicalBase}llms.txt`;
+	const canonicalLlmsFullUrl = `${canonicalBase}llms-full.txt`;
 	const repoUrl =
 		typeof pkg.repository === 'string'
 			? pkg.repository
@@ -84,6 +104,8 @@ function generateLlmsTxt(repoRoot = path.resolve(__dirname, '..')) {
 		`- Version: ${version}`,
 		`- License: ${license}`,
 		`- Homepage: ${homepage}`,
+		`- Canonical llms.txt: ${canonicalLlmsUrl}`,
+		`- Canonical llms-full.txt: ${canonicalLlmsFullUrl}`,
 		`- Repository: ${repoUrl}`,
 		`- npm: ${npmUrl}`,
 		'',
@@ -121,6 +143,8 @@ function generateLlmsTxt(repoRoot = path.resolve(__dirname, '..')) {
 		'',
 		`Version: ${version} | License: ${license}`,
 		`Homepage: ${homepage}`,
+		`Canonical llms.txt: ${canonicalLlmsUrl}`,
+		`Canonical llms-full.txt: ${canonicalLlmsFullUrl}`,
 		`Repository: ${repoUrl}`,
 		`npm: ${npmUrl}`,
 		'',
@@ -130,17 +154,18 @@ function generateLlmsTxt(repoRoot = path.resolve(__dirname, '..')) {
 	let appendedDocs = 0;
 	if (docEntries.length > 0) {
 		for (const entry of docEntries) {
-			const docPath = path.resolve(docsDir, entry.file);
-			const rel = path.relative(docsDir, docPath).replace(/\\/g, '/');
-			if (
-				rel.startsWith('..') ||
-				EXCLUDED_DOC_PATHS.has(rel) ||
-				rel.endsWith('website-spec.md') ||
-				!fs.existsSync(docPath)
-			) {
+			if (isExcludedDocPath(entry.file)) {
 				continue;
 			}
-			const content = fs.readFileSync(docPath, 'utf8').trim();
+			const docPath = path.resolve(docsDir, entry.file);
+			const rel = path.relative(docsDir, docPath).replace(/\\/g, '/');
+			if (isExcludedDocPath(rel) || !fs.existsSync(docPath)) {
+				continue;
+			}
+			const content = fs
+				.readFileSync(docPath, 'utf8')
+				.replace(/\r\n?/g, '\n')
+				.trim();
 			fullSections.push('', '---', '', `<!-- Source: docs/${rel} -->`, '', content);
 			appendedDocs += 1;
 		}
@@ -149,7 +174,10 @@ function generateLlmsTxt(repoRoot = path.resolve(__dirname, '..')) {
 	if (appendedDocs === 0) {
 		const readmePath = path.join(repoRoot, 'readme.md');
 		if (fs.existsSync(readmePath)) {
-			const readmeContent = fs.readFileSync(readmePath, 'utf8').trim();
+			const readmeContent = fs
+				.readFileSync(readmePath, 'utf8')
+				.replace(/\r\n?/g, '\n')
+				.trim();
 			fullSections.push('', '---', '', '<!-- Source: readme.md -->', '', readmeContent);
 		}
 	}

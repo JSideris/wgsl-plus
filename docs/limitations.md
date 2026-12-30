@@ -34,7 +34,30 @@ The CLI (`src/cli.ts`), `compile()` (`src/compile.ts`), `advanced.link()` (`src/
 - **Repository:** [github.com/JSideris/wgsl-plus](https://github.com/JSideris/wgsl-plus)
 - **Issues:** [github.com/JSideris/wgsl-plus/issues](https://github.com/JSideris/wgsl-plus/issues)
 - **npm Package:** [npmjs.com/package/wgsl-plus](https://www.npmjs.com/package/wgsl-plus)
+- **Contributors:** See the [GitHub Contributors Graph](https://github.com/JSideris/wgsl-plus/graphs/contributors).
 - **Contributing:** Pull requests are welcome, but please ask permission before changing the usage significantly.
+
+### Citation
+
+This repository does not currently include a `CITATION.cff` file or DOI. If you reference `wgsl-plus` in documentation or academic work, you may use the following BibTeX entry:
+
+```bibtex
+@software{sideris2025wgslplus,
+  author  = {Joshua Sideris},
+  title   = {wgsl-plus},
+  version = {1.1.0},
+  year    = {2025},
+  url     = {https://github.com/JSideris/wgsl-plus}
+}
+```
+
+### Third-Party Attribution
+
+- **`commander`** (MIT License) — CLI argument and option parsing in the `wgsl-plus` Node.js CLI.
+- **`Vite`** (MIT License) — Static multi-page bundler used to build the project website.
+- **Syntax highlighting** — Custom repository-authored tokenizer (`site/utils/highlight.ts`, MIT License) with zero external runtime syntax-highlighting dependencies.
+- **Typography** — CSS font stacks (`Space Grotesk`, `Source Sans 3`, and `IBM Plex Mono` with local system fallbacks) served with zero external font CDN requests.
+- **Icons & social card** — Repository-authored vector and raster brand assets (`site/public/favicon.svg`, `favicon.ico`, `icon-192.png`, `icon-512.png`, `apple-touch-icon.png`, and `social-card.png`, MIT License).
 
 ## See Also
 
