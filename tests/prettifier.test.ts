@@ -303,4 +303,49 @@ describe('WGSL Prettifier', () => {
         ].join('\n');
         expect(prettify(input)).toBe(expected);
     });
+
+    it('formats nested generic types closed by combined >> tokens', () => {
+        const input = 'var items:array<vec3<f32>>;fn f()->array<array<vec3<f32>>>{let x:array<vec3<f32>> = data;return items;}';
+        const expected = [
+            'var items: array<vec3<f32>>;',
+            'fn f() -> array<array<vec3<f32>>> {',
+            '    let x: array<vec3<f32>> = data;',
+            '    return items;',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('formats nested generic types inside bitcast', () => {
+        const input = 'let v=bitcast<vec2<f32>>(x);let ok=a<bitcast<vec2<f32>>(x).x;';
+        const expected = [
+            'let v = bitcast<vec2<f32>>(x);',
+            'let ok = a < bitcast<vec2<f32>>(x).x;'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('keeps for headers with nested calls on one line', () => {
+        const input = 'for (var i = i32(0); i < n; i++) { sum = sum + i; }for(var i=i32(max(0,a));i<i32(n);i=i+i32(1)){work(i);}';
+        const expected = [
+            'for(var i = i32(0); i < n; i++) {',
+            '    sum = sum + i;',
+            '}',
+            'for(var i = i32(max(0, a)); i < i32(n); i = i + i32(1)) {',
+            '    work(i);',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('preserves spacing around real right-shift operators', () => {
+        const input = 'let shifted=a>>b;if(a<b>>1){let x=c>>2;}';
+        const expected = [
+            'let shifted = a >> b;',
+            'if(a < b >> 1) {',
+            '    let x = c >> 2;',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
 });

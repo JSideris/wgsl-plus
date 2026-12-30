@@ -14,7 +14,7 @@ const DISQUALIFYING_TYPE_KEYWORDS = new Set([
 ]);
 
 const VALID_POST_IDENTIFIER_GENERIC_TOKENS = new Set([
-    '(', ',', ';', ')', '{', '>', '='
+    '(', ',', ';', ')', '{', '>', '>>', '='
 ]);
 
 const POSTFIX_INC_DEC_FOLLOWERS = new Set([';', ')', ',', '}']);
@@ -48,11 +48,19 @@ function isTypeIntroducingContext(
     return false;
 }
 
-function findMatchingTypeAngleBracket(
+function isTypeCloseToken(
+    token: Token,
+    index: number,
+    typeAngleBracketIndices: Set<number>
+): boolean {
+    return (token.value === '>' || token.value === '>>') && typeAngleBracketIndices.has(index);
+}
+
+function findMatchingTypeAngleBrackets(
     tokens: TokenWithTrivia[],
     openIndex: number,
     typeAngleBracketIndices: Set<number>
-): number | null {
+): number[] | null {
     const prevToken = openIndex > 0 ? tokens[openIndex - 1] : null;
     if (!prevToken) {
         return null;
@@ -67,7 +75,8 @@ function findMatchingTypeAngleBracket(
         return null;
     }
 
-    let depth = 1;
+    const openStack: number[] = [openIndex];
+    const matchedIndices: number[] = [];
     let parenDepth = 0;
 
     for (let j = openIndex + 1; j < tokens.length; j++) {
@@ -101,15 +110,16 @@ function findMatchingTypeAngleBracket(
                 return null;
             }
             if (candidate.value === '<') {
-                depth++;
+                openStack.push(j);
                 continue;
             }
             if (candidate.value === '>') {
-                depth--;
-                if (depth === 0) {
-                    if (j === openIndex + 1) {
-                        return null;
-                    }
+                const matchedOpen = openStack.pop();
+                if (matchedOpen === undefined || j === matchedOpen + 1) {
+                    return null;
+                }
+                matchedIndices.push(matchedOpen, j);
+                if (openStack.length === 0) {
                     if (isIdentifierLeader) {
                         const afterClose = j + 1 < tokens.length ? tokens[j + 1] : null;
                         const hasTypeContext = isTypeIntroducingContext(tokens, openIndex - 1, typeAngleBracketIndices);
@@ -120,8 +130,31 @@ function findMatchingTypeAngleBracket(
                             return null;
                         }
                     }
-                    return j;
+                    return matchedIndices;
                 }
+                continue;
+            }
+            if (candidate.value === '>>' && openStack.length >= 2) {
+                const innerOpen = openStack.pop()!;
+                const outerOpen = openStack.pop()!;
+                if (j === innerOpen + 1) {
+                    return null;
+                }
+                matchedIndices.push(innerOpen, outerOpen, j);
+                if (openStack.length === 0) {
+                    if (isIdentifierLeader) {
+                        const afterClose = j + 1 < tokens.length ? tokens[j + 1] : null;
+                        const hasTypeContext = isTypeIntroducingContext(tokens, openIndex - 1, typeAngleBracketIndices);
+                        const hasValidFollower =
+                            afterClose === null ||
+                            VALID_POST_IDENTIFIER_GENERIC_TOKENS.has(afterClose.value);
+                        if (!hasTypeContext && !hasValidFollower) {
+                            return null;
+                        }
+                    }
+                    return matchedIndices;
+                }
+                continue;
             }
         } else if (candidate.type === 'keyword' && DISQUALIFYING_TYPE_KEYWORDS.has(candidate.value)) {
             return null;
@@ -131,17 +164,18 @@ function findMatchingTypeAngleBracket(
     return null;
 }
 
-// Precompute paired < / > token indices that belong to type parameter lists
+// Precompute paired < / > (and combined >>) token indices that belong to type parameter lists
 function findTypeAngleBracketIndices(tokens: TokenWithTrivia[]): Set<number> {
     const typeAngleBracketIndices = new Set<number>();
 
     for (let i = 0; i < tokens.length; i++) {
         const token = tokens[i];
-        if (token.type === 'operator' && token.value === '<') {
-            const closeIndex = findMatchingTypeAngleBracket(tokens, i, typeAngleBracketIndices);
-            if (closeIndex !== null) {
-                typeAngleBracketIndices.add(i);
-                typeAngleBracketIndices.add(closeIndex);
+        if (token.type === 'operator' && token.value === '<' && !typeAngleBracketIndices.has(i)) {
+            const matchedIndices = findMatchingTypeAngleBrackets(tokens, i, typeAngleBracketIndices);
+            if (matchedIndices !== null) {
+                for (const index of matchedIndices) {
+                    typeAngleBracketIndices.add(index);
+                }
             }
         }
     }
@@ -189,7 +223,8 @@ export default function prettify(code: string, origins?: SourceOrigin[]): string
     let currentLevel = 0; // Indentation level
     let inStructDefinition = false; // Track if inside a struct definition
     let structBraceLevel: number | null = null;
-    let inForLoop = false; // Track if inside a for loop initialization
+    let inForLoop = false; // Track if inside a for loop header
+    let forParenDepth = 0; // Track nested parentheses inside the active for header
     let parenDepth = 0;
 
     // Tokenize the code with whitespace/newline trivia
@@ -240,8 +275,20 @@ export default function prettify(code: string, origins?: SourceOrigin[]): string
         // Handle for loop detection
         if (token.type === 'keyword' && token.value === 'for') {
             inForLoop = true;
-        } else if (inForLoop && token.value === ')') {
-            inForLoop = false;
+            forParenDepth = 0;
+        } else if (inForLoop) {
+            if (token.type === 'operator' && token.value === '(') {
+                forParenDepth++;
+            } else if (token.type === 'operator' && token.value === ')') {
+                if (forParenDepth > 0) {
+                    forParenDepth--;
+                }
+                if (forParenDepth === 0) {
+                    inForLoop = false;
+                }
+            } else if (forParenDepth === 0 && token.type === 'operator' && token.value === '{') {
+                inForLoop = false;
+            }
         }
 
         // Track parenthesis depth
@@ -340,9 +387,9 @@ export default function prettify(code: string, origins?: SourceOrigin[]): string
         // Handle special spacing cases
         if (nextToken) {
             const isTypeOpen = token.value === '<' && typeAngleBracketIndices.has(i);
-            const isTypeClose = token.value === '>' && typeAngleBracketIndices.has(i);
+            const isTypeClose = isTypeCloseToken(token, i, typeAngleBracketIndices);
             const isNextTypeOpen = nextToken.value === '<' && typeAngleBracketIndices.has(i + 1);
-            const isNextTypeClose = nextToken.value === '>' && typeAngleBracketIndices.has(i + 1);
+            const isNextTypeClose = isTypeCloseToken(nextToken, i + 1, typeAngleBracketIndices);
             const isNextPunctuation = isPunctuation(nextToken);
 
             // Special case 1: Always add space after comma or semicolon in for loops
