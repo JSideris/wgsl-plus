@@ -231,4 +231,121 @@ describe('WGSL Prettifier', () => {
         ].join('\n');
         expect(prettify(input)).toBe(expected);
     });
+
+    it('formats stacked top-level function attributes and nested generic return types', () => {
+        const input = '@compute @workgroup_size(64) fn main()->array<vec4<f32>,2>{return data;}';
+        const expected = [
+            '@compute @workgroup_size(64)',
+            'fn main() -> array<vec4<f32>, 2> {',
+            '    return data;',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('distinguishes comparisons with < and > from nested generic types', () => {
+        const input = 'var items:array<vec3<f32>,4>;if(a<b&&c>d){return;}';
+        const expected = [
+            'var items: array<vec3<f32>, 4>;',
+            'if(a < b && c > d) {',
+            '    return;',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('keeps postfix decrement attached while spacing binary subtraction', () => {
+        const input = 'for(var i=10;i>0;i--){let diff=a-b;}';
+        const expected = [
+            'for(var i = 10; i > 0; i--) {',
+            '    let diff = a - b;',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('preserves inline comments across braces, commas, semicolons, and struct fields', () => {
+        const input = [
+            'struct Pair { // start',
+            '    a: i32, // first',
+            '    b: f32 // last',
+            '};',
+            'fn f() {',
+            '    let x = 1; // inline',
+            '    // standalone',
+            '}'
+        ].join('\n');
+        const expected = [
+            'struct Pair { // start',
+            '    a: i32, // first',
+            '    b: f32 // last',
+            '};',
+            'fn f() {',
+            '    let x = 1; // inline',
+            '    // standalone',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('preserves multiple and CRLF blank lines and resets struct state without trailing semicolon', () => {
+        const input = 'struct S {\r\n    a: i32,\r\n    b: f32\r\n}\r\n\r\n\r\nfn f() {\r\n    let v = vec2<f32>(1.0, 2.0);\r\n}';
+        const expected = [
+            'struct S {',
+            '    a: i32,',
+            '    b: f32',
+            '}',
+            '',
+            '',
+            'fn f() {',
+            '    let v = vec2<f32>(1.0, 2.0);',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('formats nested generic types closed by combined >> tokens', () => {
+        const input = 'var items:array<vec3<f32>>;fn f()->array<array<vec3<f32>>>{let x:array<vec3<f32>> = data;return items;}';
+        const expected = [
+            'var items: array<vec3<f32>>;',
+            'fn f() -> array<array<vec3<f32>>> {',
+            '    let x: array<vec3<f32>> = data;',
+            '    return items;',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('formats nested generic types inside bitcast', () => {
+        const input = 'let v=bitcast<vec2<f32>>(x);let ok=a<bitcast<vec2<f32>>(x).x;';
+        const expected = [
+            'let v = bitcast<vec2<f32>>(x);',
+            'let ok = a < bitcast<vec2<f32>>(x).x;'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('keeps for headers with nested calls on one line', () => {
+        const input = 'for (var i = i32(0); i < n; i++) { sum = sum + i; }for(var i=i32(max(0,a));i<i32(n);i=i+i32(1)){work(i);}';
+        const expected = [
+            'for(var i = i32(0); i < n; i++) {',
+            '    sum = sum + i;',
+            '}',
+            'for(var i = i32(max(0, a)); i < i32(n); i = i + i32(1)) {',
+            '    work(i);',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
+
+    it('preserves spacing around real right-shift operators', () => {
+        const input = 'let shifted=a>>b;if(a<b>>1){let x=c>>2;}';
+        const expected = [
+            'let shifted = a >> b;',
+            'if(a < b >> 1) {',
+            '    let x = c >> 2;',
+            '}'
+        ].join('\n');
+        expect(prettify(input)).toBe(expected);
+    });
 });

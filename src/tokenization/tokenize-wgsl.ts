@@ -3,9 +3,25 @@ import { wgslBuiltins, wgslKeywords } from "./wgsl-tokens";
 import { WgslPlusError } from "../error";
 import { SourceOrigin, offsetToLineColumn, resolveOrigin } from "../source-origin";
 
-export default function tokenizeWgsl(code: string, origins?: SourceOrigin[]): Token[] {
-	const tokens: Token[] = [];
+export interface TokenWithTrivia extends Token {
+	leadingWhitespace: string;
+	leadingNewlines: number;
+}
+
+export interface TokenizedWgslWithTrivia {
+	tokens: TokenWithTrivia[];
+	trailingWhitespace: string;
+}
+
+function countNewlines(whitespace: string): number {
+	const matches = whitespace.match(/\r\n|\r|\n/g);
+	return matches ? matches.length : 0;
+}
+
+export function tokenizeWgslWithTrivia(code: string, origins?: SourceOrigin[]): TokenizedWgslWithTrivia {
+	const tokens: TokenWithTrivia[] = [];
 	let index = 0;
+	let pendingWhitespace = "";
 
 	// Regex patterns (same as your obfuscator)
 	const identifierRegex = /^[a-zA-Z_][a-zA-Z0-9_]*/;
@@ -17,42 +33,53 @@ export default function tokenizeWgsl(code: string, origins?: SourceOrigin[]): To
 	const directiveRegex = /^#(\w+)\s+"([^"]+)"/;
 	const attributeRegex = /^@(?:[a-zA-Z_][a-zA-Z0-9_]*)(?:\((?:[^()]+|\([^()]*\))*\))?/;
 
+	const pushToken = (type: string, value: string): void => {
+		tokens.push({
+			type,
+			value,
+			leadingWhitespace: pendingWhitespace,
+			leadingNewlines: countNewlines(pendingWhitespace),
+		});
+		pendingWhitespace = "";
+	};
+
 	while (index < code.length) {
 		const slice = code.slice(index);
 		let match: RegExpExecArray | null = null;
 
 		// Handle whitespace
 		if ((match = whitespaceRegex.exec(slice))) {
+			pendingWhitespace += match[0];
 			index += match[0].length;
 			continue;
 		}
 
 		// Handle comments - preserve these as tokens for the prettifier
 		if ((match = commentRegex.exec(slice))) {
-			tokens.push({ type: "comment", value: match[0] });
+			pushToken("comment", match[0]);
 			index += match[0].length;
 			continue;
 		}
 
 		// Match other token types
 		if ((match = directiveRegex.exec(slice))) {
-			tokens.push({ type: "directive", value: match[0] });
+			pushToken("directive", match[0]);
 		} else if ((match = attributeRegex.exec(slice))) {
-			tokens.push({ type: "attribute", value: match[0] });
+			pushToken("attribute", match[0]);
 		} else if ((match = stringRegex.exec(slice))) {
-			tokens.push({ type: "string", value: match[0] });
+			pushToken("string", match[0]);
 		} else if ((match = numberRegex.exec(slice))) {
-			tokens.push({ type: "number", value: match[0] });
+			pushToken("number", match[0]);
 		} else if ((match = identifierRegex.exec(slice))) {
 			const value = match[0];
 			const type = wgslKeywords.has(value) ? "keyword" :
 				wgslBuiltins.has(value) ? "builtin" : "identifier";
-			tokens.push({ type, value });
+			pushToken(type, value);
 		} else if ((match = operatorRegex.exec(slice))) {
-			tokens.push({ type: "operator", value: match[0] });
+			pushToken("operator", match[0]);
 		} else {
 			// Handle unexpected characters
-			tokens.push({ type: "unknown", value: slice[0] });
+			pushToken("unknown", slice[0]);
 			const { line, column } = offsetToLineColumn(code, index);
 			const location = resolveOrigin(origins, line, column);
 			throw new WgslPlusError(`Unexpected character: ${slice[0]}`, location);
@@ -63,5 +90,12 @@ export default function tokenizeWgsl(code: string, origins?: SourceOrigin[]): To
 		}
 	}
 
-	return tokens;
+	return {
+		tokens,
+		trailingWhitespace: pendingWhitespace,
+	};
+}
+
+export default function tokenizeWgsl(code: string, origins?: SourceOrigin[]): Token[] {
+	return tokenizeWgslWithTrivia(code, origins).tokens.map(({ type, value }) => ({ type, value }));
 }
