@@ -9,6 +9,7 @@
 			content="Reproducible preprocessing and linking throughput benchmarks and UTF-8 output byte comparisons for wgsl-plus."
 		/>
 		<link rel="stylesheet" href="./styles/site-base.css" />
+		<link rel="stylesheet" href="./styles/benchmarks-styles.css" />
 	</head>
 	<body data-page="benchmarks">
 		<a class="skip-link" href="#main-content">Skip to main content</a>
@@ -58,10 +59,159 @@
 			</header>
 		</div>
 
-		<main id="main-content" class="page-main">
-			<section id="benchmarks-root" class="panel page-intro" aria-labelledby="benchmarks-title">
+		<main id="main-content" class="page-main bench-page">
+			<section id="benchmarks-root" class="panel bench-hero" aria-labelledby="benchmarks-title">
 				<h1 id="benchmarks-title">Benchmarks</h1>
-				<p>Reproducible WGSL+ preprocessing and linking benchmarks will be mounted here.</p>
+				<p class="bench-intro-copy">
+					Reproducible compile, in-memory linking, and preprocessing throughput benchmarks plus exact UTF-8
+					output byte overhead across Small, Medium, and Large WGSL+ shader graphs (build-time CPU metrics,
+					not GPU frame times).
+				</p>
+				<div class="bench-actions">
+					<button type="button" id="bench-run-btn" class="btn btn-primary">Run on your device</button>
+					<button type="button" id="bench-download-btn" class="btn btn-secondary" disabled>
+						Download JSON
+					</button>
+					<span id="bench-status" class="bench-status" aria-live="polite"
+						>Ready — click &ldquo;Run on your device&rdquo; to measure local throughput.</span
+					>
+				</div>
+				<div id="bench-env" class="bench-env" aria-label="Benchmark environment"></div>
+			</section>
+
+			<section class="bench-section" aria-labelledby="bench-fixtures-heading">
+				<h2 id="bench-fixtures-heading">Fixture Tiers</h2>
+				<div id="bench-fixtures" class="bench-fixtures-grid"></div>
+			</section>
+
+			<section class="panel bench-section" aria-labelledby="bench-throughput-heading">
+				<h2 id="bench-throughput-heading">Throughput Results</h2>
+				<p class="bench-section-subtitle">
+					Timed locally with <code>performance.now()</code>: Cold (<code>N=1</code>), 5 untimed warm-ups,
+					Warm Median (<code>M=25</code>), and nearest-rank <code>p95</code>. Preprocessing alone and
+					in-memory linking + preprocessing are timed separately.
+				</p>
+				<div class="bench-table-wrap" tabindex="0" role="region" aria-labelledby="bench-throughput-heading">
+					<table id="bench-throughput-table" class="bench-table">
+						<thead>
+							<tr>
+								<th scope="col">Fixture</th>
+								<th scope="col">Operation</th>
+								<th scope="col">Cold (N=1)</th>
+								<th scope="col">Warm Median (M=25)</th>
+								<th scope="col">p95</th>
+								<th scope="col">Output Bytes</th>
+								<th scope="col">Relative</th>
+							</tr>
+						</thead>
+						<tbody id="bench-throughput-tbody">
+							<tr>
+								<td colspan="7" class="bench-placeholder">
+									Click &ldquo;Run on your device&rdquo; to populate local throughput measurements.
+								</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+			</section>
+
+			<section class="panel bench-section" aria-labelledby="bench-bytes-heading">
+				<h2 id="bench-bytes-heading">Bundle Output Overhead (UTF-8 Bytes)</h2>
+				<p class="bench-section-subtitle">
+					Exact UTF-8 byte lengths and signed deltas relative to raw preprocessed WGSL across JS (ESM),
+					TypeScript, minified WGSL, and obfuscated WGSL outputs.
+				</p>
+				<div class="bench-table-wrap" tabindex="0" role="region" aria-labelledby="bench-bytes-heading">
+					<table id="bench-bytes-table" class="bench-table">
+						<thead>
+							<tr>
+								<th scope="col">Fixture</th>
+								<th scope="col">WGSL (raw)</th>
+								<th scope="col">JS (ESM)</th>
+								<th scope="col">TS</th>
+								<th scope="col">Minified WGSL</th>
+								<th scope="col">Obfuscated WGSL</th>
+							</tr>
+						</thead>
+						<tbody id="bench-bytes-tbody">
+							<tr>
+								<td colspan="6" class="bench-placeholder">
+									Click &ldquo;Run on your device&rdquo; to compare UTF-8 output byte overhead.
+								</td>
+							</tr>
+						</tbody>
+					</table>
+				</div>
+			</section>
+
+			<section
+				id="bench-methodology"
+				class="panel bench-section bench-methodology"
+				aria-labelledby="bench-methodology-heading"
+			>
+				<h2 id="bench-methodology-heading">Methodology &amp; Limitations</h2>
+				<div class="bench-methodology-body">
+					<h3>Fixture Tiers</h3>
+					<ul>
+						<li>
+							<strong>Small</strong>: Single-file WGSL+ shader (~100 lines, within the 50&ndash;150 line
+							tier) with object-like and function-like <code>#define</code> macros, conditional branches,
+							<code>#binding</code> / <code>#entrypoint</code> directives, and zero <code>#include</code>
+							directives.
+						</li>
+						<li>
+							<strong>Medium</strong>: 12-file shallow <code>#include</code> tree with diamond header
+							reuse and mixed <code>#define</code> / <code>#ifdef</code> / <code>#if</code> branches.
+						</li>
+						<li>
+							<strong>Large</strong>: 64-file deterministic seeded DAG generated from default seed
+							<code>0x5747534c</code> (<code>1464292172</code>) with dense diamond includes, nested
+							conditionals, periodic inactive <code>#if 0</code> include branches, and macro-heavy
+							headers.
+						</li>
+					</ul>
+
+					<h3>Separate Timers &amp; Statistical Protocol</h3>
+					<p>
+						Each fixture runs two independent <code>performance.now()</code> timers:
+						<code>preprocessWgsl</code> alone (string-only preprocessing on the pre-linked shader, identical
+						to <code>advanced.preprocess</code>) and <code>linkInMemory + preprocessWgsl</code> (full
+						in-memory include traversal plus preprocessing). Every timer executes 1 cold run
+						(<code>N=1</code>), discards 5 untimed warm-up iterations, and records 25 timed warm iterations
+						(<code>M=25</code>) summarized by median and nearest-rank <code>p95</code> (the 24th smallest
+						sorted sample for <code>M=25</code>).
+					</p>
+
+					<h3>Bundle Output Overhead</h3>
+					<p>
+						UTF-8 byte comparisons measure exact encoded byte lengths across raw WGSL (with
+						<code>#binding</code> and <code>#entrypoint</code> lines stripped to match
+						<code>compile()</code>), JS ESM wrapper, TypeScript wrapper, minified WGSL, and obfuscated WGSL
+						(which consumes <code>#binding</code> and <code>#entrypoint</code> directives to preserve entry
+						points and emit <code>//#!binding</code> metadata).
+					</p>
+
+					<div class="bench-honesty-note">
+						<h3>Browser vs. Node.js Filesystem I/O</h3>
+						<p>
+							Browser benchmarks run strictly in memory against bundled fixtures and
+							<strong>exclude Node.js filesystem (<code>fs</code>) I/O cost</strong>. For end-to-end
+							Node.js measurements exercising real filesystem linking (<code>advanced.link</code>) and
+							disk output (<code>compile({ input, output })</code>), run the standalone harness in
+							<a
+								href="https://github.com/JSideris/wgsl-plus/blob/master/scripts/bench-node.mjs"
+								target="_blank"
+								rel="noopener noreferrer"
+								><code>scripts/bench-node.mjs</code></a
+							>:
+						</p>
+						<pre class="code-block"><code>npm run build &amp;&amp; node scripts/bench-node.mjs</code></pre>
+						<p>
+							Pass <code>--json</code> to emit machine-readable JSON or <code>--out &lt;path&gt;</code> to
+							save the report to disk.
+						</p>
+					</div>
+				</div>
 			</section>
 		</main>
 
@@ -114,6 +264,6 @@
 			</footer>
 		</div>
 
-		<script type="module" src="./scripts/chrome-entry.ts"></script>
+		<script type="module" src="./benchmarks.ts"></script>
 	</body>
 </html>
