@@ -1,0 +1,19 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "bundler",
+    "lib": ["ES2022", "DOM", "DOM.Iterable"],
+    "noEmit": true,
+    "esModuleInterop": true,
+    "skipLibCheck": true,
+    "isolatedModules": true,
+    "resolveJsonModule": true,
+    "strict": false,
+    "types": ["vite/client", "jest", "node"],
+    "paths": {
+      "wgsl-plus-preprocess": ["../src/tools/preprocessing/preprocess-wgsl.ts"]
+    }
+  },
+  "include": ["**/*.ts", "../vite.config.ts"]
+}

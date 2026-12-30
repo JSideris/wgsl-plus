@@ -1,2 +1,5 @@
 dist/
+dist-site/
 node_modules/
+site/public/llms.txt
+site/public/llms-full.txt

@@ -1,0 +1,159 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Documentation — WGSL+</title>
+		<meta
+			name="description"
+			content="Reference documentation for wgsl-plus: preprocessor directives, recursive include linker, multi-format output, transforms, error line mapping, CLI, and TypeScript API."
+		/>
+		<meta name="theme-color" content="#0e1218" />
+		<meta property="og:type" content="website" />
+		<meta property="og:site_name" content="wgsl-plus" />
+		<meta property="og:title" content="Documentation — WGSL+" />
+		<meta
+			property="og:description"
+			content="Reference documentation for wgsl-plus: preprocessor directives, recursive include linker, multi-format output, transforms, error line mapping, CLI, and TypeScript API."
+		/>
+		<meta property="og:url" content="https://jsideris.github.io/wgsl-plus/documentation.html" />
+		<meta property="og:image" content="https://jsideris.github.io/wgsl-plus/social-card.png" />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta
+			property="og:image:alt"
+			content="WGSL+ — C-style preprocessing, file linking, and multi-format output for WebGPU shaders"
+		/>
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta name="twitter:title" content="Documentation — WGSL+" />
+		<meta
+			name="twitter:description"
+			content="Reference documentation for wgsl-plus: preprocessor directives, recursive include linker, multi-format output, transforms, error line mapping, CLI, and TypeScript API."
+		/>
+		<meta name="twitter:image" content="https://jsideris.github.io/wgsl-plus/social-card.png" />
+		<link rel="icon" href="./favicon.ico" sizes="32x32" />
+		<link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+		<link rel="manifest" href="./site.webmanifest" />
+		<link rel="stylesheet" href="./styles/site-base.css" />
+		<link rel="stylesheet" href="./styles/docs-content-styles.css" />
+	</head>
+	<body data-page="docs">
+		<a class="skip-link" href="#main-content">Skip to main content</a>
+		<div id="site-header-slot">
+			<header class="site-header" data-site-header>
+				<div class="site-header-inner">
+					<a class="brand-link" href="index.html">WGSL+</a>
+					<button
+						type="button"
+						class="nav-toggle"
+						aria-expanded="false"
+						aria-controls="site-nav-menu"
+						aria-label="Toggle navigation"
+					>
+						<span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+						<span class="sr-only">Menu</span>
+					</button>
+					<nav id="site-nav-menu" class="site-nav" aria-label="Primary">
+						<ul class="nav-list">
+							<li class="nav-item"><a class="nav-link" href="index.html">Home</a></li>
+							<li class="nav-item">
+								<a class="nav-link is-active" href="documentation.html" aria-current="page">Docs</a>
+							</li>
+							<li class="nav-item"><a class="nav-link" href="showcase.html">Examples</a></li>
+							<li class="nav-item"><a class="nav-link" href="benchmarks.html">Benchmarks</a></li>
+							<li class="nav-item">
+								<a
+									class="nav-link nav-link-external"
+									href="https://github.com/JSideris/wgsl-plus"
+									target="_blank"
+									rel="noopener noreferrer"
+									>GitHub</a
+								>
+							</li>
+							<li class="nav-item">
+								<a
+									class="nav-link nav-link-external"
+									href="https://www.npmjs.com/package/wgsl-plus"
+									target="_blank"
+									rel="noopener noreferrer"
+									>npm</a
+								>
+							</li>
+						</ul>
+					</nav>
+				</div>
+			</header>
+		</div>
+
+		<main id="main-content" class="docs-layout">
+			<div class="docs-mobile-bar">
+				<button
+					type="button"
+					id="docs-sidebar-toggle"
+					class="docs-sidebar-toggle"
+					aria-expanded="false"
+					aria-controls="docs-sidebar"
+				>
+					Documentation Menu
+				</button>
+			</div>
+			<aside id="docs-sidebar" class="docs-sidebar" aria-label="Documentation navigation"></aside>
+			<article id="docs-content" class="docs-content" aria-live="polite">
+				<h1>WGSL+ Documentation</h1>
+				<p>Documentation pages will be rendered here.</p>
+			</article>
+		</main>
+
+		<div id="site-footer-slot">
+			<footer class="site-footer" data-site-footer>
+				<div class="site-footer-inner">
+					<p class="footer-legal">
+						<a
+							href="https://github.com/JSideris/wgsl-plus/blob/master/LICENSE"
+							target="_blank"
+							rel="noopener noreferrer"
+							>MIT License</a
+						>
+						<span aria-hidden="true"> &middot; </span>
+						Copyright (c) 2025 Joshua Sideris
+					</p>
+					<ul class="footer-links" aria-label="Project links">
+						<li>
+							<a href="https://github.com/JSideris/wgsl-plus" target="_blank" rel="noopener noreferrer"
+								>GitHub</a
+							>
+						</li>
+						<li>
+							<a
+								href="https://github.com/JSideris/wgsl-plus/issues"
+								target="_blank"
+								rel="noopener noreferrer"
+								>Issues</a
+							>
+						</li>
+						<li>
+							<a
+								href="https://www.npmjs.com/package/wgsl-plus"
+								target="_blank"
+								rel="noopener noreferrer"
+								>npm</a
+							>
+						</li>
+						<li class="footer-related">
+							See also:
+							<a
+								href="https://www.npmjs.com/package/simple-compute-shaders"
+								target="_blank"
+								rel="noopener noreferrer"
+								>simple-compute-shaders</a
+							>
+						</li>
+					</ul>
+				</div>
+			</footer>
+		</div>
+
+		<script type="module" src="./documentation.ts"></script>
+	</body>
+</html>

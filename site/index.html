@@ -1,0 +1,487 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>WGSL+ — C-Style Preprocessing &amp; Linking for WebGPU Shaders</title>
+		<meta
+			name="description"
+			content="WGSL-Plus is a lightweight WGSL compiler with file linking, C-style preprocessing, transforms, and multi-format output for WebGPU shaders."
+		/>
+		<meta name="theme-color" content="#0e1218" />
+		<meta property="og:type" content="website" />
+		<meta property="og:site_name" content="wgsl-plus" />
+		<meta
+			property="og:title"
+			content="WGSL+ — C-Style Preprocessing &amp; Linking for WebGPU Shaders"
+		/>
+		<meta
+			property="og:description"
+			content="WGSL-Plus is a lightweight WGSL compiler with file linking, C-style preprocessing, transforms, and multi-format output for WebGPU shaders."
+		/>
+		<meta property="og:url" content="https://jsideris.github.io/wgsl-plus/" />
+		<meta property="og:image" content="https://jsideris.github.io/wgsl-plus/social-card.png" />
+		<meta property="og:image:width" content="1200" />
+		<meta property="og:image:height" content="630" />
+		<meta
+			property="og:image:alt"
+			content="WGSL+ — C-style preprocessing, file linking, and multi-format output for WebGPU shaders"
+		/>
+		<meta name="twitter:card" content="summary_large_image" />
+		<meta
+			name="twitter:title"
+			content="WGSL+ — C-Style Preprocessing &amp; Linking for WebGPU Shaders"
+		/>
+		<meta
+			name="twitter:description"
+			content="WGSL-Plus is a lightweight WGSL compiler with file linking, C-style preprocessing, transforms, and multi-format output for WebGPU shaders."
+		/>
+		<meta name="twitter:image" content="https://jsideris.github.io/wgsl-plus/social-card.png" />
+		<link rel="icon" href="./favicon.ico" sizes="32x32" />
+		<link rel="icon" href="./favicon.svg" type="image/svg+xml" />
+		<link rel="apple-touch-icon" href="./apple-touch-icon.png" />
+		<link rel="manifest" href="./site.webmanifest" />
+		<link rel="stylesheet" href="./styles/site-base.css" />
+		<link rel="stylesheet" href="./home.css" />
+	</head>
+	<body data-page="home">
+		<a class="skip-link" href="#main-content">Skip to main content</a>
+		<div id="site-header-slot">
+			<header class="site-header" data-site-header>
+				<div class="site-header-inner">
+					<a class="brand-link" href="index.html">WGSL+</a>
+					<button
+						type="button"
+						class="nav-toggle"
+						aria-expanded="false"
+						aria-controls="site-nav-menu"
+						aria-label="Toggle navigation"
+					>
+						<span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+						<span class="sr-only">Menu</span>
+					</button>
+					<nav id="site-nav-menu" class="site-nav" aria-label="Primary">
+						<ul class="nav-list">
+							<li class="nav-item">
+								<a class="nav-link is-active" href="index.html" aria-current="page">Home</a>
+							</li>
+							<li class="nav-item"><a class="nav-link" href="documentation.html">Docs</a></li>
+							<li class="nav-item"><a class="nav-link" href="showcase.html">Examples</a></li>
+							<li class="nav-item"><a class="nav-link" href="benchmarks.html">Benchmarks</a></li>
+							<li class="nav-item">
+								<a
+									class="nav-link nav-link-external"
+									href="https://github.com/JSideris/wgsl-plus"
+									target="_blank"
+									rel="noopener noreferrer"
+									>GitHub</a
+								>
+							</li>
+							<li class="nav-item">
+								<a
+									class="nav-link nav-link-external"
+									href="https://www.npmjs.com/package/wgsl-plus"
+									target="_blank"
+									rel="noopener noreferrer"
+									>npm</a
+								>
+							</li>
+						</ul>
+					</nav>
+				</div>
+			</header>
+		</div>
+
+		<main id="main-content" class="page-main home-main">
+			<section class="hero-section" aria-labelledby="home-title">
+				<div class="hero-header">
+					<h1 id="home-title" class="hero-wordmark">WGSL+</h1>
+					<p class="hero-headline">C-style preprocessing and linking for WebGPU shaders.</p>
+					<p class="hero-supporting">
+						Compose modular WGSL with recursive <code>#include</code> linking, macros, conditional
+						compilation, and multi-format WGSL, JS, or TS output.
+					</p>
+					<div class="hero-actions">
+						<a class="btn btn-primary" href="#quick-start">Get started</a>
+						<a
+							class="btn btn-secondary"
+							href="https://github.com/JSideris/wgsl-plus"
+							target="_blank"
+							rel="noopener noreferrer"
+							>View on GitHub</a
+						>
+						<button
+							type="button"
+							class="btn hero-install-btn"
+							id="hero-install-copy"
+							data-copy-text="npm install wgsl-plus"
+							aria-label="Copy npm install wgsl-plus"
+						>
+							<span class="hero-install-prompt" aria-hidden="true">$</span>
+							<code>npm install wgsl-plus</code>
+							<span class="hero-install-status" data-copy-label>Copy</span>
+						</button>
+						<span class="sr-only" id="hero-copy-status" aria-live="polite"></span>
+					</div>
+				</div>
+
+				<div
+					id="hero-demo"
+					class="hero-demo"
+					aria-label="Interactive WGSL+ preprocessing and linking demo"
+				>
+					<div class="demo-toolbar">
+						<div class="demo-control-group">
+							<span class="demo-control-label" id="demo-flag-label">Feature flag</span>
+							<button
+								type="button"
+								id="demo-flag-toggle"
+								class="demo-flag-btn is-enabled"
+								aria-pressed="true"
+								aria-describedby="demo-flag-label"
+							>
+								<code class="demo-flag-directive">#define ENABLE_SHADOWS</code>
+								<span class="demo-flag-state" id="demo-flag-state">ON</span>
+							</button>
+						</div>
+
+						<div class="demo-control-group">
+							<span class="demo-control-label">Output format</span>
+							<div
+								class="demo-tablist"
+								role="tablist"
+								aria-label="Output format"
+								data-tablist="output-format"
+							>
+								<button
+									type="button"
+									role="tab"
+									id="tab-wgsl"
+									class="demo-tab is-active"
+									data-format="wgsl"
+									aria-selected="true"
+									aria-controls="demo-output-panel"
+									tabindex="0"
+								>WGSL</button>
+								<button
+									type="button"
+									role="tab"
+									id="tab-js"
+									class="demo-tab"
+									data-format="js"
+									aria-selected="false"
+									aria-controls="demo-output-panel"
+									tabindex="-1"
+								>JS (ESM)</button>
+								<button
+									type="button"
+									role="tab"
+									id="tab-ts"
+									class="demo-tab"
+									data-format="ts"
+									aria-selected="false"
+									aria-controls="demo-output-panel"
+									tabindex="-1"
+								>TS</button>
+							</div>
+						</div>
+					</div>
+
+					<div class="demo-split">
+						<div class="demo-pane demo-pane-input">
+							<div class="demo-pane-header">
+								<div
+									class="demo-file-tabs"
+									role="tablist"
+									aria-label="Source files"
+									data-tablist="source-files"
+								>
+									<button
+										type="button"
+										role="tab"
+										id="file-tab-main"
+										class="demo-file-tab is-active"
+										data-file="main.wgsl"
+										aria-selected="true"
+										aria-controls="demo-input-panel"
+										tabindex="0"
+									>main.wgsl</button>
+									<button
+										type="button"
+										role="tab"
+										id="file-tab-lighting"
+										class="demo-file-tab"
+										data-file="common/lighting.wgsl"
+										aria-selected="false"
+										aria-controls="demo-input-panel"
+										tabindex="-1"
+									>common/lighting.wgsl</button>
+									<button
+										type="button"
+										role="tab"
+										id="file-tab-shadows"
+										class="demo-file-tab"
+										data-file="common/shadows.wgsl"
+										aria-selected="false"
+										aria-controls="demo-input-panel"
+										tabindex="-1"
+									>common/shadows.wgsl</button>
+								</div>
+							</div>
+							<pre
+								class="code-block demo-code"
+								id="demo-input-panel"
+								role="tabpanel"
+								aria-labelledby="file-tab-main"
+								tabindex="0"
+							><code id="demo-input-code" class="language-wgsl">#define ENABLE_SHADOWS
+#include "common/lighting.wgsl"
+#ifdef ENABLE_SHADOWS
+#include "common/shadows.wgsl"
+#endif
+
+@fragment
+fn fs_main(
+	@location(0) world_pos: vec3&lt;f32&gt;,
+	@location(1) normal: vec3&lt;f32&gt;,
+) -&gt; @location(0) vec4&lt;f32&gt; {
+	let sun = Light(vec3&lt;f32&gt;(0.4, 0.8, 0.3), vec3&lt;f32&gt;(1.0, 0.96, 0.9));
+	let diffuse = lambert(normal, sun.direction);
+#ifdef ENABLE_SHADOWS
+	let shadow = sample_shadow(world_pos, MAX_CASCADES);
+#else
+	let shadow = 1.0;
+#endif
+	return vec4&lt;f32&gt;(sun.color * diffuse * shadow, 1.0);
+}</code></pre>
+						</div>
+
+						<div class="demo-pane demo-pane-output">
+							<div class="demo-pane-header demo-output-header">
+								<span class="demo-pipeline-label" id="demo-output-pipeline"
+									>Linked &rarr; Preprocessed &rarr; WGSL</span
+								>
+								<span class="demo-pipeline-status" id="demo-output-status"
+									>3 files linked &middot; include-once deduplicated</span
+								>
+							</div>
+							<pre
+								class="code-block demo-code demo-output-code"
+								id="demo-output-panel"
+								role="tabpanel"
+								aria-labelledby="tab-wgsl"
+								aria-live="polite"
+								tabindex="0"
+							><code id="demo-output-code" class="language-wgsl">struct Light {
+	direction: vec3&lt;f32&gt;,
+	color: vec3&lt;f32&gt;,
+}
+
+fn lambert(n: vec3&lt;f32&gt;, l: vec3&lt;f32&gt;) -&gt; f32 {
+	return max(dot(normalize(n), normalize(l)), 0.0);
+}
+
+fn sample_shadow(pos: vec3&lt;f32&gt;, cascades: u32) -&gt; f32 {
+	let count = min(cascades, 4u);
+	let depth = clamp(length(pos) / f32(count), 0.0, 1.0);
+	return 1.0 - depth * 0.45;
+}
+
+@fragment
+fn fs_main(
+	@location(0) world_pos: vec3&lt;f32&gt;,
+	@location(1) normal: vec3&lt;f32&gt;,
+) -&gt; @location(0) vec4&lt;f32&gt; {
+	let sun = Light(vec3&lt;f32&gt;(0.4, 0.8, 0.3), vec3&lt;f32&gt;(1.0, 0.96, 0.9));
+	let diffuse = lambert(normal, sun.direction);
+	let shadow = sample_shadow(world_pos, 4u);
+	return vec4&lt;f32&gt;(sun.color * diffuse * shadow, 1.0);
+}</code></pre>
+						</div>
+					</div>
+				</div>
+			</section>
+
+			<section id="quick-start" class="home-section quick-start-section" aria-labelledby="quick-start-title">
+				<div class="section-header">
+					<h2 id="quick-start-title">Quick start</h2>
+					<p class="section-lead">
+						Run from the command line or call the Node.js compiler directly in your build pipeline.
+					</p>
+				</div>
+
+				<div class="quick-start-grid">
+					<div class="quick-start-col">
+						<div class="quick-start-col-header">
+							<h3>CLI</h3>
+							<button
+								type="button"
+								class="copy-btn"
+								data-copy-target="quick-start-cli-code"
+								aria-label="Copy CLI quick start snippet"
+							>Copy</button>
+						</div>
+						<pre class="code-block quick-start-code"><code id="quick-start-cli-code" class="language-bash" data-highlight-lang="bash">npm install -g wgsl-plus
+# or
+npx wgsl-plus input.wgsl -o output.wgsl</code></pre>
+						<p class="quick-start-note">
+							<code>-o</code> / <code>--output</code> is required (<code>.wgsl</code>,
+							<code>.js</code>, or <code>.ts</code>).
+						</p>
+					</div>
+
+					<div class="quick-start-col">
+						<div class="quick-start-col-header">
+							<h3>Programmatic API (Node.js)</h3>
+							<button
+								type="button"
+								class="copy-btn"
+								data-copy-target="quick-start-api-code"
+								aria-label="Copy programmatic API quick start snippet"
+							>Copy</button>
+						</div>
+						<pre class="code-block quick-start-code"><code id="quick-start-api-code" class="language-ts" data-highlight-lang="ts">import { compile } from 'wgsl-plus';
+
+const { code } = compile({
+	input: 'shaders/main.wgsl',
+	format: 'wgsl',
+});</code></pre>
+						<p class="quick-start-note">
+							<code>compile()</code> is a Node.js API. When <code>output</code> is omitted,
+							<code>format</code> defaults to <code>'wgsl'</code> and returns the compiled code in
+							memory.
+						</p>
+					</div>
+				</div>
+
+				<div class="quick-start-links" aria-label="Next steps">
+					<a href="documentation.html#installation">Installation guide</a>
+					<a href="documentation.html#cli-and-api">CLI &amp; API reference</a>
+					<a href="showcase.html">Interactive examples</a>
+				</div>
+			</section>
+
+			<section id="features" class="home-section features-section" aria-labelledby="features-title">
+				<div class="section-header">
+					<h2 id="features-title">Built for shader toolchains</h2>
+					<p class="section-lead">
+						Focused compilation primitives for modular WGSL without heavy build-tool lock-in.
+					</p>
+				</div>
+
+				<ul class="feature-grid">
+					<li class="feature-item">
+						<h3>File linking</h3>
+						<p>
+							Recursive <code>#include</code> resolution with automatic include-once deduplication,
+							inactive-branch safety, and cycle detection.
+						</p>
+						<a class="feature-link" href="documentation.html#include-linker"
+							>Read include linker docs</a
+						>
+					</li>
+					<li class="feature-item">
+						<h3>C-like macros &amp; conditionals</h3>
+						<p>
+							Object-like and function-like <code>#define</code>, <code>#undef</code>,
+							<code>#ifdef</code>, <code>#ifndef</code>, <code>#if</code>, <code>#elif</code>,
+							<code>#else</code>, <code>#endif</code>, and <code>defined()</code>.
+						</p>
+						<a class="feature-link" href="documentation.html#preprocessor-directives"
+							>Read directive reference</a
+						>
+					</li>
+					<li class="feature-item">
+						<h3>Multi-format output (WGSL / JS / TS)</h3>
+						<p>
+							Emit raw <code>.wgsl</code>, ESM or CommonJS <code>.js</code> modules, or
+							<code>.ts</code> default exports with safe template-literal escaping.
+						</p>
+						<a class="feature-link" href="documentation.html#multi-format-output"
+							>Read output formats</a
+						>
+					</li>
+					<li class="feature-item">
+						<h3>Minify / prettify / obfuscate</h3>
+						<p>
+							Mutually exclusive optional transforms with <code>#binding</code> and
+							<code>#entrypoint</code> preservation under obfuscation.
+						</p>
+						<a class="feature-link" href="documentation.html#transforms">Read transforms guide</a>
+					</li>
+					<li class="feature-item">
+						<h3>Source-mapped errors</h3>
+						<p>
+							<code>WgslPlusError</code> diagnostics map file and 1-based line numbers back through
+							nested includes and stripped <code>#if</code> blocks.
+						</p>
+						<a class="feature-link" href="documentation.html#error-line-mapping"
+							>Read error mapping</a
+						>
+					</li>
+					<li class="feature-item">
+						<h3>CLI + programmatic API</h3>
+						<p>
+							Run <code>wgsl-plus</code> from the command line or call <code>compile()</code> and
+							<code>advanced</code> directly in Node.js build pipelines.
+						</p>
+						<a class="feature-link" href="documentation.html#cli-and-api"
+							>Read CLI &amp; API reference</a
+						>
+					</li>
+				</ul>
+			</section>
+		</main>
+
+		<div id="site-footer-slot">
+			<footer class="site-footer" data-site-footer>
+				<div class="site-footer-inner">
+					<p class="footer-legal">
+						<a
+							href="https://github.com/JSideris/wgsl-plus/blob/master/LICENSE"
+							target="_blank"
+							rel="noopener noreferrer"
+							>MIT License</a
+						>
+						<span aria-hidden="true"> &middot; </span>
+						Copyright (c) 2025 Joshua Sideris
+					</p>
+					<ul class="footer-links" aria-label="Project links">
+						<li>
+							<a href="https://github.com/JSideris/wgsl-plus" target="_blank" rel="noopener noreferrer"
+								>GitHub</a
+							>
+						</li>
+						<li>
+							<a
+								href="https://github.com/JSideris/wgsl-plus/issues"
+								target="_blank"
+								rel="noopener noreferrer"
+								>Issues</a
+							>
+						</li>
+						<li>
+							<a
+								href="https://www.npmjs.com/package/wgsl-plus"
+								target="_blank"
+								rel="noopener noreferrer"
+								>npm</a
+							>
+						</li>
+						<li class="footer-related">
+							See also:
+							<a
+								href="https://www.npmjs.com/package/simple-compute-shaders"
+								target="_blank"
+								rel="noopener noreferrer"
+								>simple-compute-shaders</a
+							>
+						</li>
+					</ul>
+				</div>
+			</footer>
+		</div>
+
+		<script type="module" src="./home.ts"></script>
+	</body>
+</html>
