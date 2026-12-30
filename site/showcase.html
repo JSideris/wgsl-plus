@@ -1,0 +1,134 @@
+<!doctype html>
+<html lang="en">
+	<head>
+		<meta charset="utf-8" />
+		<meta name="viewport" content="width=device-width, initial-scale=1" />
+		<title>Examples — WGSL+</title>
+		<meta
+			name="description"
+			content="Interactive WGSL+ examples and playground demonstrating modular includes, conditional compilation, output formats, transforms, and diagnostics."
+		/>
+		<link rel="stylesheet" href="./styles/site-base.css" />
+		<link rel="stylesheet" href="./styles/examples-styles.css" />
+	</head>
+	<body data-page="examples">
+		<a class="skip-link" href="#main-content">Skip to main content</a>
+		<div id="site-header-slot">
+			<header class="site-header" data-site-header>
+				<div class="site-header-inner">
+					<a class="brand-link" href="index.html">WGSL+</a>
+					<button
+						type="button"
+						class="nav-toggle"
+						aria-expanded="false"
+						aria-controls="site-nav-menu"
+						aria-label="Toggle navigation"
+					>
+						<span class="nav-toggle-bars" aria-hidden="true"><span></span><span></span><span></span></span>
+						<span class="sr-only">Menu</span>
+					</button>
+					<nav id="site-nav-menu" class="site-nav" aria-label="Primary">
+						<ul class="nav-list">
+							<li class="nav-item"><a class="nav-link" href="index.html">Home</a></li>
+							<li class="nav-item"><a class="nav-link" href="documentation.html">Docs</a></li>
+							<li class="nav-item">
+								<a class="nav-link is-active" href="showcase.html" aria-current="page">Examples</a>
+							</li>
+							<li class="nav-item"><a class="nav-link" href="benchmarks.html">Benchmarks</a></li>
+							<li class="nav-item">
+								<a
+									class="nav-link nav-link-external"
+									href="https://github.com/JSideris/wgsl-plus"
+									target="_blank"
+									rel="noopener noreferrer"
+									>GitHub</a
+								>
+							</li>
+							<li class="nav-item">
+								<a
+									class="nav-link nav-link-external"
+									href="https://www.npmjs.com/package/wgsl-plus"
+									target="_blank"
+									rel="noopener noreferrer"
+									>npm</a
+								>
+							</li>
+						</ul>
+					</nav>
+				</div>
+			</header>
+		</div>
+
+		<main id="main-content" class="showcase-layout">
+			<div class="showcase-mobile-bar">
+				<button
+					type="button"
+					id="showcase-sidebar-toggle"
+					class="showcase-sidebar-toggle"
+					aria-expanded="false"
+					aria-controls="showcase-sidebar"
+				>
+					Examples Menu
+				</button>
+			</div>
+			<aside id="showcase-sidebar" class="showcase-sidebar" aria-label="Examples navigation"></aside>
+			<section id="showcase-main" class="showcase-main" aria-labelledby="showcase-title">
+				<div class="showcase-header-panel page-intro">
+					<h1 id="showcase-title">Examples &amp; Playground</h1>
+					<p>Interactive WGSL+ examples will be mounted here.</p>
+				</div>
+			</section>
+		</main>
+
+		<div id="site-footer-slot">
+			<footer class="site-footer" data-site-footer>
+				<div class="site-footer-inner">
+					<p class="footer-legal">
+						<a
+							href="https://github.com/JSideris/wgsl-plus/blob/master/LICENSE"
+							target="_blank"
+							rel="noopener noreferrer"
+							>MIT License</a
+						>
+						<span aria-hidden="true"> &middot; </span>
+						Copyright (c) 2025 Joshua Sideris
+					</p>
+					<ul class="footer-links" aria-label="Project links">
+						<li>
+							<a href="https://github.com/JSideris/wgsl-plus" target="_blank" rel="noopener noreferrer"
+								>GitHub</a
+							>
+						</li>
+						<li>
+							<a
+								href="https://github.com/JSideris/wgsl-plus/issues"
+								target="_blank"
+								rel="noopener noreferrer"
+								>Issues</a
+							>
+						</li>
+						<li>
+							<a
+								href="https://www.npmjs.com/package/wgsl-plus"
+								target="_blank"
+								rel="noopener noreferrer"
+								>npm</a
+							>
+						</li>
+						<li class="footer-related">
+							See also:
+							<a
+								href="https://www.npmjs.com/package/simple-compute-shaders"
+								target="_blank"
+								rel="noopener noreferrer"
+								>simple-compute-shaders</a
+							>
+						</li>
+					</ul>
+				</div>
+			</footer>
+		</div>
+
+		<script type="module" src="./scripts/chrome-entry.ts"></script>
+	</body>
+</html>
